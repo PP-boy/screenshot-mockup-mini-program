@@ -1,49 +1,77 @@
-// index.js
-const defaultAvatarUrl = 'https://mmbiz.qpic.cn/mmbiz/icTdbqWNOwNRna42FI242Lcia07jQodd2FJGIYQfG0LAJGFxM4FbnQP6yfMxBgJ0F3YRqJCJ1aPAK2dQagdusBZg/0'
+const app = getApp()
 
 Page({
   data: {
-    motto: 'Hello World',
-    userInfo: {
-      avatarUrl: defaultAvatarUrl,
-      nickName: '',
-    },
-    hasUserInfo: false,
-    canIUseGetUserProfile: wx.canIUse('getUserProfile'),
-    canIUseNicknameComp: wx.canIUse('input.type.nickname'),
+    statusBarHeight: 20,
+    isChoosing: false
   },
-  bindViewTap() {
-    wx.navigateTo({
-      url: '../logs/logs'
-    })
+
+  onLoad() {
+    try {
+      const windowInfo = wx.getWindowInfo()
+      this.setData({
+        statusBarHeight: windowInfo.statusBarHeight || 20
+      })
+    } catch (error) {
+      // Older base libraries use the safe default height above.
+    }
   },
-  onChooseAvatar(e) {
-    const { avatarUrl } = e.detail
-    const { nickName } = this.data.userInfo
-    this.setData({
-      "userInfo.avatarUrl": avatarUrl,
-      hasUserInfo: nickName && avatarUrl && avatarUrl !== defaultAvatarUrl,
-    })
-  },
-  onInputChange(e) {
-    const nickName = e.detail.value
-    const { avatarUrl } = this.data.userInfo
-    this.setData({
-      "userInfo.nickName": nickName,
-      hasUserInfo: nickName && avatarUrl && avatarUrl !== defaultAvatarUrl,
-    })
-  },
-  getUserProfile(e) {
-    // 推荐使用wx.getUserProfile获取用户信息，开发者每次通过该接口获取用户个人信息均需用户确认，开发者妥善保管用户快速填写的头像昵称，避免重复弹窗
-    wx.getUserProfile({
-      desc: '展示用户信息', // 声明获取用户个人信息后的用途，后续会展示在弹窗中，请谨慎填写
-      success: (res) => {
-        console.log(res)
-        this.setData({
-          userInfo: res.userInfo,
-          hasUserInfo: true
-        })
+
+  chooseScreenshots() {
+    if (this.data.isChoosing) {
+      return
+    }
+
+    this.setData({ isChoosing: true })
+
+    wx.chooseMedia({
+      count: 9,
+      mediaType: ['image'],
+      sourceType: ['album'],
+      sizeType: ['original', 'compressed'],
+      success: (result) => {
+        const images = (result.tempFiles || []).slice(0, 9).map((file) => ({
+          tempFilePath: file.tempFilePath,
+          size: file.size || 0,
+          width: file.width || 0,
+          height: file.height || 0,
+          fileType: file.fileType || 'image'
+        }))
+
+        if (!images.length) {
+          return
+        }
+
+        app.globalData.selectedImages = images
+        this.setData({ isChoosing: false })
+
+        setTimeout(() => {
+          wx.navigateTo({
+            url: '/pages/editor/index'
+          })
+        }, 260)
+      },
+      fail: (error) => {
+        const message = error && error.errMsg ? error.errMsg : ''
+        if (message.indexOf('cancel') === -1) {
+          wx.showToast({
+            title: '图片选择失败，请重试',
+            icon: 'none'
+          })
+        }
+      },
+      complete: () => {
+        this.setData({ isChoosing: false })
       }
     })
   },
+
+  showGuide() {
+    wx.showModal({
+      title: '使用说明',
+      content: '选择 1 至 9 张截图后进入编辑页。本阶段可预览单图和多图界面，透明 PNG 合成与保存将在下一阶段开放。',
+      showCancel: false,
+      confirmText: '知道了'
+    })
+  }
 })

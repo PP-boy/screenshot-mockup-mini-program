@@ -1,0 +1,216 @@
+<view class="editor-page">
+  <view class="editor-nav" style="padding-top: {{statusBarHeight}}px;">
+    <view class="editor-nav__bar">
+      <button class="nav-back" bindtap="goBack" aria-label="返回">
+        <view class="nav-back__icon"></view>
+      </button>
+      <text class="editor-nav__title">{{images.length > 1 ? images.length + '张截图' : '编辑截图'}}</text>
+    </view>
+  </view>
+
+  <view class="editor-main">
+    <view class="preview-card">
+      <view wx:if="{{images.length > 1}}" class="preview-badge preview-badge--count">
+        {{currentIndex + 1}} / {{images.length}}
+      </view>
+      <view class="preview-badge preview-badge--transparent">透明背景</view>
+      <view class="preview-glow"></view>
+
+      <view
+        wx:if="{{currentImage && showRealFrame}}"
+        class="real-device real-device--{{orientation}}"
+      >
+        <view
+          class="real-device__screen"
+          style="{{currentScreenStyle}}"
+        >
+          <image
+            class="real-device__content"
+            src="{{currentImage.tempFilePath}}"
+            mode="scaleToFill"
+            style="{{currentPreviewImageStyle}}"
+          ></image>
+        </view>
+        <image
+          class="real-device__frame"
+          src="{{currentFrameAsset}}"
+          mode="aspectFit"
+        ></image>
+      </view>
+
+      <view
+        wx:elif="{{currentImage}}"
+        class="placeholder-device placeholder-device--{{currentModel.category === 'iPad' ? 'ipad' : 'iphone'}} placeholder-device--{{orientation}}"
+      >
+        <image
+          wx:if="{{currentImage}}"
+          class="placeholder-device__screen"
+          src="{{currentImage.tempFilePath}}"
+          mode="{{fitMode === 'contain' ? 'aspectFit' : 'aspectFill'}}"
+        ></image>
+        <view class="placeholder-device__camera"></view>
+        <view class="placeholder-device__label">
+          <text class="placeholder-device__name">{{currentModel.shortName}}</text>
+          <text class="placeholder-device__hint">阶段三接入机壳</text>
+        </view>
+      </view>
+
+      <view wx:else class="preview-empty">
+        <button
+          class="preview-empty__button"
+          bindtap="addImages"
+          aria-label="添加截图"
+        >添加截图</button>
+        <text class="preview-empty__text">暂无截图，点击添加</text>
+      </view>
+    </view>
+
+    <view class="filmstrip-card">
+      <scroll-view class="filmstrip" scroll-x enhanced show-scrollbar="{{false}}">
+        <view class="filmstrip__inner">
+          <view
+            wx:for="{{images}}"
+            wx:key="tempFilePath"
+            class="thumb {{index === currentIndex ? 'thumb--active' : ''}}"
+            data-index="{{index}}"
+            bindtap="switchImage"
+          >
+            <image class="thumb__image" src="{{item.tempFilePath}}" mode="aspectFit"></image>
+            <view wx:if="{{index === currentIndex}}" class="thumb__index">{{index + 1}}</view>
+          </view>
+        </view>
+      </scroll-view>
+      <view class="filmstrip-divider"></view>
+      <view class="filmstrip-actions">
+        <view
+          class="filmstrip-action {{isChoosingMore ? 'filmstrip-action--disabled' : ''}}"
+          bindtap="addImages"
+          role="button"
+          aria-label="添加图片"
+        >
+          <text class="filmstrip-action__plus">＋</text>
+          <text class="filmstrip-action__text">{{images.length >= 9 ? '已满' : '添加'}}</text>
+        </view>
+        <view
+          wx:if="{{images.length}}"
+          class="filmstrip-action filmstrip-action--remove"
+          bindtap="removeCurrentImage"
+          hover-class="filmstrip-action--pressed"
+          hover-start-time="0"
+          hover-stay-time="80"
+          role="button"
+          aria-label="删除当前截图"
+        >
+          <view class="trash-icon">
+            <view class="trash-icon__handle"></view>
+            <view class="trash-icon__lid"></view>
+            <view class="trash-icon__body">
+              <view class="trash-icon__line trash-icon__line--left"></view>
+              <view class="trash-icon__line trash-icon__line--right"></view>
+            </view>
+          </view>
+          <text class="filmstrip-action__text">删除</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="control-panel">
+      <view class="tool-bar">
+        <button class="tool-button {{activeTool === 'model' ? 'tool-button--active' : ''}}" data-tool="model" bindtap="selectTool">
+          <view class="tool-icon tool-icon--model"></view>
+          <text>机型</text>
+        </button>
+        <button class="tool-button {{activeTool === 'color' ? 'tool-button--active' : ''}}" data-tool="color" bindtap="selectTool">
+          <view class="tool-icon tool-icon--color"></view>
+          <text>颜色</text>
+        </button>
+        <button class="tool-button {{activeTool === 'orientation' ? 'tool-button--active' : ''}}" data-tool="orientation" bindtap="selectTool">
+          <view class="tool-icon tool-icon--orientation"></view>
+          <text>方向</text>
+        </button>
+        <button class="tool-button {{activeTool === 'fit' ? 'tool-button--active' : ''}}" data-tool="fit" bindtap="selectTool">
+          <view class="tool-icon tool-icon--fit">↗</view>
+          <text>适配</text>
+        </button>
+      </view>
+
+      <view class="options-shell">
+        <view class="options-main">
+          <scroll-view
+            wx:if="{{activeTool === 'model'}}"
+            class="model-track"
+            scroll-x
+            enhanced
+            show-scrollbar="{{false}}"
+          >
+            <view class="model-track__inner">
+              <button
+                wx:for="{{models}}"
+                wx:key="id"
+                id="model-{{item.id}}"
+                class="model-card {{index === currentModelIndex ? 'model-card--active' : ''}}"
+                data-index="{{index}}"
+                bindtap="switchModel"
+              >
+                <view class="model-card__shape model-card__shape--{{item.category === 'iPad' ? 'ipad' : 'iphone'}}">
+                  <view wx:if="{{item.category === 'iPhone'}}" class="model-card__island"></view>
+                </view>
+                <text class="model-card__name">{{item.shortName}}</text>
+                <text wx:if="{{item.recommended}}" class="model-card__recommended">推荐</text>
+              </button>
+            </view>
+          </scroll-view>
+
+          <view wx:elif="{{activeTool === 'color'}}" class="option-row">
+            <button
+              wx:for="{{colorOptions}}"
+              wx:key="id"
+              class="option-pill {{item.id === activeColorId ? 'option-pill--active' : ''}}"
+              data-color="{{item.id}}"
+              bindtap="switchColor"
+            >
+              <view class="color-dot" style="background: {{item.value}};"></view>
+              <text>{{item.name}}</text>
+            </button>
+          </view>
+
+          <view wx:elif="{{activeTool === 'orientation'}}" class="option-row">
+            <button
+              class="option-pill {{orientation === 'portrait' ? 'option-pill--active' : ''}}"
+              data-orientation="portrait"
+              bindtap="switchOrientation"
+            >竖屏</button>
+            <button
+              class="option-pill {{orientation === 'landscape' ? 'option-pill--active' : ''}}"
+              data-orientation="landscape"
+              bindtap="switchOrientation"
+            >横屏</button>
+          </view>
+
+          <view wx:else class="option-row">
+            <button
+              class="option-pill {{fitMode === 'contain' ? 'option-pill--active' : ''}}"
+              data-mode="contain"
+              bindtap="switchFitMode"
+            >完整显示</button>
+            <button
+              class="option-pill {{fitMode === 'cover' ? 'option-pill--active' : ''}}"
+              data-mode="cover"
+              bindtap="switchFitMode"
+            >填满屏幕</button>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view class="save-area">
+    <button
+      class="primary-save {{!images.length ? 'primary-save--disabled' : ''}}"
+      bindtap="saveCurrentImage"
+      disabled="{{!images.length || isSaving}}"
+    >
+      {{images.length > 1 ? '保存 ' + images.length + ' 张图片' : '保存图片'}}
+    </button>
+  </view>
+</view>

@@ -1,27 +1,48 @@
-<!--index.wxml-->
-<scroll-view class="scrollarea" scroll-y type="list">
-  <view class="container">
-    <view class="userinfo">
-      <block wx:if="{{canIUseNicknameComp && !hasUserInfo}}">
-        <button class="avatar-wrapper" open-type="chooseAvatar" bind:chooseavatar="onChooseAvatar">
-          <image class="avatar" src="{{userInfo.avatarUrl}}"></image>
-        </button>
-        <view class="nickname-wrapper">
-          <text class="nickname-label">昵称</text>
-          <input type="nickname" class="nickname-input" placeholder="请输入昵称" bind:change="onInputChange" />
-        </view>
-      </block>
-      <block wx:elif="{{!hasUserInfo}}">
-        <button wx:if="{{canIUseGetUserProfile}}" bindtap="getUserProfile"> 获取头像昵称 </button>
-        <view wx:else> 请使用2.10.4及以上版本基础库 </view>
-      </block>
-      <block wx:else>
-        <image bindtap="bindViewTap" class="userinfo-avatar" src="{{userInfo.avatarUrl}}" mode="cover"></image>
-        <text class="userinfo-nickname">{{userInfo.nickName}}</text>
-      </block>
+<view class="home-page">
+  <view class="custom-nav" style="padding-top: {{statusBarHeight}}px;">
+    <view class="custom-nav__title">截图套壳</view>
+  </view>
+
+  <view class="home-main">
+    <view class="hero">
+      <text class="hero__title">让截图，更像一张作品</text>
+      <text class="hero__subtitle">iPhone、iPad 透明样机生成工具</text>
     </view>
-    <view class="usermotto">
-      <text class="user-motto">{{motto}}</text>
+
+    <button
+      class="showcase {{isChoosing ? 'showcase--loading' : ''}}"
+      bindtap="chooseScreenshots"
+      disabled="{{isChoosing}}"
+      hover-class="showcase--pressed"
+      aria-label="添加截图"
+    >
+      <view class="showcase__glow"></view>
+      <view class="showcase__device">
+        <view class="showcase__screen-action">
+          <view class="add-icon">
+            <view class="add-icon__horizontal"></view>
+            <view class="add-icon__vertical"></view>
+          </view>
+          <text class="showcase__action-title">{{isChoosing ? '正在打开相册' : '点击添加截图'}}</text>
+          <text class="showcase__action-hint">支持 1～9 张</text>
+        </view>
+        <image
+          class="showcase__frame"
+          src="/assets/device-frames/v1.0/transparent/iphone-17-pro-silver.png"
+          mode="aspectFit"
+        ></image>
+      </view>
+    </button>
+
+    <view class="home-footer">
+      <text class="privacy-note">图片仅在本机处理</text>
+      <text class="footer-separator">·</text>
+      <text
+        class="guide-button"
+        bindtap="showGuide"
+        role="button"
+        aria-label="使用说明"
+      >使用说明</text>
     </view>
   </view>
-</scroll-view>
+</view>

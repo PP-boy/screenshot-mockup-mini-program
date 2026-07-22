@@ -1,0 +1,804 @@
+const app = getApp()
+const {
+  getFrameConfig,
+  getPreviewScreenStyle
+} = require('../../utils/device-frames')
+const { composeTransparentPng } = require('../../utils/canvas-composer')
+const {
+  getCoverPreviewStyle,
+  getCoverRect
+} = require('../../utils/image-layout')
+
+const DEFAULT_FRAME_CONFIG = getFrameConfig('iphone-17-pro', 'silver')
+
+const MODELS = [
+  {
+    id: 'iphone-17-pro',
+    name: 'iPhone 17 Pro',
+    shortName: 'iPhone 17 Pro',
+    category: 'iPhone',
+    recommended: true,
+    colors: [
+      {
+        id: 'silver',
+        name: '银色',
+        value: '#D9D9D5',
+        asset: '/assets/device-frames/v1.0/transparent/iphone-17-pro-silver.png'
+      },
+      {
+        id: 'blue',
+        name: '深蓝',
+        value: '#183B68',
+        asset: '/assets/device-frames/v1.0/transparent/iphone-17-pro-blue.png'
+      },
+      {
+        id: 'orange',
+        name: '宇宙橙',
+        value: '#D97828',
+        asset: '/assets/device-frames/v1.0/transparent/iphone-17-pro-orange.png'
+      }
+    ]
+  },
+  {
+    id: 'iphone-17-pro-max',
+    name: 'iPhone 17 Pro Max',
+    shortName: 'iPhone 17 Pro Max',
+    category: 'iPhone',
+    colors: [
+      { id: 'silver', name: '银色', value: '#D9D9D5' },
+      { id: 'blue', name: '深蓝', value: '#183B68' },
+      { id: 'orange', name: '宇宙橙', value: '#D97828' }
+    ]
+  },
+  {
+    id: 'iphone-16-pro',
+    name: 'iPhone 16 Pro',
+    shortName: 'iPhone 16 Pro',
+    category: 'iPhone',
+    colors: [
+      { id: 'black', name: '黑色', value: '#27272A' },
+      { id: 'white', name: '白色', value: '#F7F7F4' },
+      { id: 'natural', name: '原色金属', value: '#B8AEA0' }
+    ]
+  },
+  {
+    id: 'iphone-16-pro-max',
+    name: 'iPhone 16 Pro Max',
+    shortName: 'iPhone 16 Pro Max',
+    category: 'iPhone',
+    colors: [
+      { id: 'black', name: '黑色', value: '#27272A' },
+      { id: 'white', name: '白色', value: '#F7F7F4' },
+      { id: 'natural', name: '原色金属', value: '#B8AEA0' }
+    ]
+  },
+  {
+    id: 'ipad-pro-11',
+    name: 'iPad Pro 11英寸',
+    shortName: 'iPad Pro 11',
+    category: 'iPad',
+    colors: [
+      { id: 'silver', name: '银色', value: '#D9D9D5' },
+      { id: 'space-black', name: '深空黑', value: '#2F3034' }
+    ]
+  },
+  {
+    id: 'ipad-pro-13',
+    name: 'iPad Pro 13英寸',
+    shortName: 'iPad Pro 13',
+    category: 'iPad',
+    colors: [
+      { id: 'silver', name: '银色', value: '#D9D9D5' },
+      { id: 'space-black', name: '深空黑', value: '#2F3034' }
+    ]
+  }
+]
+
+Page({
+  data: {
+    statusBarHeight: 20,
+    images: [],
+    currentIndex: 0,
+    currentImage: null,
+    models: MODELS,
+    currentModel: MODELS[0],
+    currentModelIndex: 0,
+    colorOptions: MODELS[0].colors,
+    activeColorId: 'silver',
+    orientation: 'portrait',
+    fitMode: 'cover',
+    activeTool: 'model',
+    showRealFrame: true,
+    currentFrameAsset: MODELS[0].colors[0].asset,
+    currentScreenStyle: getPreviewScreenStyle(DEFAULT_FRAME_CONFIG),
+    currentPreviewImageStyle: '',
+    isLongScreenshot: false,
+    isChoosingMore: false,
+    isSaving: false
+  },
+
+  onLoad() {
+    try {
+      const windowInfo = wx.getWindowInfo()
+      this.setData({
+        statusBarHeight: windowInfo.statusBarHeight || 20
+      })
+    } catch (error) {
+      // Older base libraries use the safe default height above.
+    }
+
+    this.refreshImages()
+  },
+
+  onUnload() {
+    this.exportCanvas = null
+  },
+
+  onShow() {
+    if (this.data.images.length) {
+      this.refreshImages(this.data.currentIndex)
+    }
+  },
+
+  refreshImages(preferredIndex = 0) {
+    const images = app.globalData.selectedImages || []
+    this.setCurrentImageState(images, preferredIndex)
+  },
+
+  setCurrentImageState(images, preferredIndex = 0) {
+    if (!images.length) {
+      this.setData({
+        images: [],
+        currentIndex: 0,
+        currentImage: null,
+        currentPreviewImageStyle: '',
+        isLongScreenshot: false
+      })
+      return
+    }
+
+    const currentIndex = Math.min(preferredIndex, images.length - 1)
+    this.setData({
+      images,
+      currentIndex,
+      currentImage: images[currentIndex]
+    }, () => {
+      this.updateCurrentPreview()
+    })
+  },
+
+  ensureImageDimensions(image) {
+    if (image && image.width && image.height) {
+      return Promise.resolve(image)
+    }
+
+    return new Promise((resolve) => {
+      wx.getImageInfo({
+        src: image.tempFilePath,
+        success: (result) => {
+          resolve(Object.assign({}, image, {
+            width: result.width || 0,
+            height: result.height || 0
+          }))
+        },
+        fail: () => resolve(image)
+      })
+    })
+  },
+
+  async updateCurrentPreview() {
+    const currentImage = this.data.currentImage
+    const frameConfig = getFrameConfig(
+      this.data.currentModel.id,
+      this.data.activeColorId
+    )
+    if (!currentImage || !frameConfig) {
+      this.setData({
+        currentPreviewImageStyle: '',
+        isLongScreenshot: false
+      })
+      return
+    }
+
+    const image = await this.ensureImageDimensions(currentImage)
+    if (
+      !this.data.currentImage ||
+      this.data.currentImage.tempFilePath !== image.tempFilePath
+    ) {
+      return
+    }
+
+    if (!image.width || !image.height) {
+      this.setData({
+        currentPreviewImageStyle: '',
+        isLongScreenshot: false
+      })
+      return
+    }
+
+    if (
+      image.width !== currentImage.width ||
+      image.height !== currentImage.height
+    ) {
+      const images = this.data.images.slice()
+      images[this.data.currentIndex] = image
+      app.globalData.selectedImages = images
+      this.setData({
+        images,
+        currentImage: image
+      })
+    }
+
+    const coverRect = getCoverRect(
+      image.width,
+      image.height,
+      frameConfig.screenRect
+    )
+    this.setData({
+      currentPreviewImageStyle: getCoverPreviewStyle(
+        coverRect,
+        frameConfig.screenRect
+      ),
+      isLongScreenshot: coverRect.isLongScreenshot
+    })
+
+    if (coverRect.isLongScreenshot && !this.hasShownLongScreenshotHint) {
+      this.hasShownLongScreenshotHint = true
+      wx.showToast({
+        title: '长截图将按手机屏幕比例裁切展示',
+        icon: 'none',
+        duration: 2600
+      })
+    }
+  },
+
+  goBack() {
+    wx.navigateBack()
+  },
+
+  prepareExportCanvas() {
+    if (this.exportCanvas) {
+      return Promise.resolve(this.exportCanvas)
+    }
+
+    const canvas = wx.createOffscreenCanvas({
+      type: '2d',
+      width: 853,
+      height: 1844
+    })
+    if (!canvas) {
+      return Promise.reject(new Error('canvas-not-ready'))
+    }
+
+    this.exportCanvas = canvas
+    return Promise.resolve(canvas)
+  },
+
+  validateExport() {
+    if (!this.data.images.length) {
+      wx.showToast({
+        title: '请先选择截图',
+        icon: 'none'
+      })
+      return false
+    }
+
+    if (this.data.currentModel.id !== 'iphone-17-pro') {
+      wx.showToast({
+        title: '当前仅支持 iPhone 17 Pro',
+        icon: 'none'
+      })
+      return false
+    }
+
+    if (this.data.orientation !== 'portrait') {
+      wx.showToast({
+        title: '当前仅支持竖屏保存',
+        icon: 'none'
+      })
+      return false
+    }
+
+    const hasUnreadableImage = this.data.images.some((image) => (
+      !image || !image.tempFilePath
+    ))
+    if (hasUnreadableImage) {
+      wx.showToast({
+        title: '部分图片无法读取',
+        icon: 'none'
+      })
+      return false
+    }
+
+    return true
+  },
+
+  async saveCurrentImage() {
+    if (this.data.isSaving || !this.validateExport()) {
+      return
+    }
+
+    this.setData({ isSaving: true })
+    let isLoading = false
+    const images = this.data.images.slice()
+    const imageCount = images.length
+
+    try {
+      try {
+        await this.ensureAlbumPermission()
+      } catch (error) {
+        if (error && error.code === 'permission-guided') {
+          throw error
+        }
+        throw this.createBatchSaveError(error, 0, 'permission', 0)
+      }
+
+      wx.showLoading({
+        title: `正在生成 1/${imageCount}`,
+        mask: true
+      })
+      isLoading = true
+
+      const frameConfig = getFrameConfig(
+        this.data.currentModel.id,
+        this.data.activeColorId
+      )
+      if (!frameConfig) {
+        throw new Error('frame-config-not-found')
+      }
+
+      const canvas = await this.prepareExportCanvas()
+      const exportPaths = []
+
+      for (let index = 0; index < images.length; index += 1) {
+        wx.showLoading({
+          title: `正在生成 ${index + 1}/${imageCount}`,
+          mask: true
+        })
+
+        try {
+          await composeTransparentPng({
+            canvas,
+            screenshotPath: images[index].tempFilePath,
+            frameConfig
+          })
+          await this.waitForCanvasFlush()
+          const tempFilePath = await this.exportCanvasToPng(
+            canvas,
+            frameConfig.canvas,
+            index
+          )
+          exportPaths.push(tempFilePath)
+        } catch (error) {
+          throw this.createBatchSaveError(error, index, 'generate', 0)
+        }
+      }
+
+      for (let index = 0; index < exportPaths.length; index += 1) {
+        wx.showLoading({
+          title: `正在保存 ${index + 1}/${imageCount}`,
+          mask: true
+        })
+
+        try {
+          await this.savePngToAlbum(exportPaths[index])
+        } catch (error) {
+          throw this.createBatchSaveError(error, index, 'save', index)
+        }
+      }
+
+      wx.hideLoading()
+      isLoading = false
+      wx.showToast({
+        title: imageCount === 1 ? '已保存到相册' : `已保存${imageCount}张图片`,
+        icon: 'success'
+      })
+    } catch (error) {
+      if (isLoading) {
+        wx.hideLoading()
+      }
+
+      if (!error || error.code !== 'permission-guided') {
+        this.showSaveError(error)
+      }
+    } finally {
+      this.setData({ isSaving: false })
+    }
+  },
+
+  createBatchSaveError(error, index, stage, savedCount) {
+    const batchError = error instanceof Error
+      ? error
+      : new Error(error && error.errMsg ? error.errMsg : 'unknown-save-error')
+    if (error && error.errMsg) {
+      batchError.errMsg = error.errMsg
+    }
+    batchError.imageIndex = index
+    batchError.stage = stage
+    batchError.savedCount = savedCount
+    return batchError
+  },
+
+  showSaveError(error) {
+    const imageNumber = Number.isInteger(error && error.imageIndex)
+      ? error.imageIndex + 1
+      : 1
+    const savedCount = error && error.savedCount ? error.savedCount : 0
+    const errorMessage = error && error.message ? error.message : ''
+    const nativeMessage = error && error.errMsg ? error.errMsg : ''
+    let reason = '处理失败，请重试'
+
+    if (error && error.stage === 'permission') {
+      wx.showModal({
+        title: '保存失败',
+        content: '无法检查相册权限，请稍后重试。',
+        showCancel: false,
+        confirmText: '知道了'
+      })
+      return
+    }
+
+    if (errorMessage === 'image-load-failed') {
+      reason = '图片读取失败'
+    } else if (errorMessage === 'invalid-image-size') {
+      reason = '图片尺寸异常'
+    } else if (
+      errorMessage === 'empty-export-path' ||
+      errorMessage === 'invalid-png-data'
+    ) {
+      reason = 'PNG 文件生成失败'
+    } else if (errorMessage === 'offscreen-export-not-supported') {
+      reason = '当前设备不支持离屏导出'
+    } else if (
+      nativeMessage.indexOf('auth deny') !== -1 ||
+      nativeMessage.indexOf('authorize') !== -1
+    ) {
+      reason = '相册权限未开启'
+    } else if (error && error.stage === 'save') {
+      reason = '写入相册失败，请检查权限或存储空间'
+    }
+
+    let content = `第 ${imageNumber} 张图片${error && error.stage === 'save' ? '保存' : '生成'}失败：${reason}。`
+    if (savedCount > 0) {
+      content += `前 ${savedCount} 张已保存。`
+    }
+
+    wx.showModal({
+      title: '保存失败',
+      content,
+      showCancel: false,
+      confirmText: '知道了'
+    })
+  },
+
+  ensureAlbumPermission() {
+    return new Promise((resolve, reject) => {
+      wx.getSetting({
+        success: (settingResult) => {
+          const permission = settingResult.authSetting['scope.writePhotosAlbum']
+          if (permission === true) {
+            resolve()
+            return
+          }
+
+          if (permission === false) {
+            this.showAlbumPermissionGuide().then(resolve).catch(reject)
+            return
+          }
+
+          wx.authorize({
+            scope: 'scope.writePhotosAlbum',
+            success: resolve,
+            fail: () => {
+              this.showAlbumPermissionGuide().then(resolve).catch(reject)
+            }
+          })
+        },
+        fail: reject
+      })
+    })
+  },
+
+  showAlbumPermissionGuide() {
+    return new Promise((resolve, reject) => {
+      wx.showModal({
+        title: '保存失败，请检查权限',
+        content: '需要相册权限才能保存图片。请点击“前往设置”，开启“添加到相册”权限。',
+        confirmText: '前往设置',
+        cancelText: '暂不设置',
+        success: (modalResult) => {
+          if (!modalResult.confirm) {
+            reject({
+              code: 'permission-guided'
+            })
+            return
+          }
+
+          wx.openSetting({
+            success: (settingResult) => {
+              if (settingResult.authSetting['scope.writePhotosAlbum']) {
+                resolve()
+                return
+              }
+
+              reject({
+                code: 'permission-guided'
+              })
+            },
+            fail: () => {
+              reject({
+                code: 'permission-guided'
+              })
+            }
+          })
+        },
+        fail: () => {
+          reject({
+            code: 'permission-guided'
+          })
+        }
+      })
+    })
+  },
+
+  exportCanvasToPng(canvas, canvasSize, exportIndex = 0) {
+    return new Promise((resolve, reject) => {
+      wx.canvasToTempFilePath({
+        canvas,
+        x: 0,
+        y: 0,
+        width: canvasSize.width,
+        height: canvasSize.height,
+        destWidth: canvasSize.width,
+        destHeight: canvasSize.height,
+        fileType: 'png',
+        quality: 1,
+        success: (result) => {
+          if (!result.tempFilePath) {
+            reject(new Error('empty-export-path'))
+            return
+          }
+
+          resolve(result.tempFilePath)
+        },
+        fail: () => {
+          this.writeOffscreenCanvasPng(canvas, exportIndex).then(resolve).catch(reject)
+        }
+      }, this)
+    })
+  },
+
+  writeOffscreenCanvasPng(canvas, exportIndex = 0) {
+    return new Promise((resolve, reject) => {
+      try {
+        const dataUrlCanvas = typeof canvas.toDataURL === 'function'
+          ? canvas
+          : canvas.getContext('2d').canvas
+        if (!dataUrlCanvas || typeof dataUrlCanvas.toDataURL !== 'function') {
+          reject(new Error('offscreen-export-not-supported'))
+          return
+        }
+
+        const dataUrl = dataUrlCanvas.toDataURL('image/png')
+        const base64Data = dataUrl.replace(/^data:image\/png;base64,/, '')
+        if (!base64Data || base64Data === dataUrl) {
+          reject(new Error('invalid-png-data'))
+          return
+        }
+
+        const filePath = `${wx.env.USER_DATA_PATH}/screenshot-shell-export-${Date.now()}-${exportIndex}.png`
+        wx.getFileSystemManager().writeFile({
+          filePath,
+          data: base64Data,
+          encoding: 'base64',
+          success: () => resolve(filePath),
+          fail: reject
+        })
+      } catch (error) {
+        reject(error)
+      }
+    })
+  },
+
+  waitForCanvasFlush() {
+    return new Promise((resolve) => {
+      setTimeout(resolve, 50)
+    })
+  },
+
+  savePngToAlbum(filePath) {
+    return new Promise((resolve, reject) => {
+      wx.saveImageToPhotosAlbum({
+        filePath,
+        success: resolve,
+        fail: reject
+      })
+    })
+  },
+
+  switchImage(event) {
+    const index = Number(event.currentTarget.dataset.index)
+    if (Number.isNaN(index) || !this.data.images[index]) {
+      return
+    }
+
+    this.setData({
+      currentIndex: index,
+      currentImage: this.data.images[index]
+    }, () => {
+      this.updateCurrentPreview()
+    })
+  },
+
+  addImages() {
+    if (this.data.isChoosingMore) {
+      return
+    }
+
+    const remaining = 9 - this.data.images.length
+    if (remaining <= 0) {
+      wx.showToast({
+        title: '一次最多选择 9 张图片',
+        icon: 'none'
+      })
+      return
+    }
+
+    this.setData({ isChoosingMore: true })
+
+    wx.chooseMedia({
+      count: remaining,
+      mediaType: ['image'],
+      sourceType: ['album'],
+      sizeType: ['original', 'compressed'],
+      success: (result) => {
+        const additions = (result.tempFiles || []).slice(0, remaining).map((file) => ({
+          tempFilePath: file.tempFilePath,
+          size: file.size || 0,
+          width: file.width || 0,
+          height: file.height || 0,
+          fileType: file.fileType || 'image'
+        }))
+
+        if (!additions.length) {
+          return
+        }
+
+        const images = this.data.images.concat(additions)
+        app.globalData.selectedImages = images
+        const currentIndex = this.data.images.length
+          ? this.data.currentIndex
+          : 0
+        this.setCurrentImageState(images, currentIndex)
+      },
+      fail: (error) => {
+        const message = error && error.errMsg ? error.errMsg : ''
+        if (message.indexOf('cancel') === -1) {
+          wx.showToast({
+            title: '图片选择失败，请重试',
+            icon: 'none'
+          })
+        }
+      },
+      complete: () => {
+        this.setData({ isChoosingMore: false })
+      }
+    })
+  },
+
+  removeCurrentImage() {
+    if (this.data.isSaving) {
+      wx.showToast({
+        title: '图片保存中，请稍候',
+        icon: 'none'
+      })
+      return
+    }
+
+    if (!this.data.images.length) {
+      return
+    }
+
+    if (this.data.images.length === 1) {
+      if (this.isDeleteConfirmOpen) {
+        return
+      }
+
+      this.isDeleteConfirmOpen = true
+      wx.showModal({
+        title: '确定删除全部截图？',
+        content: '删除后可继续在编辑页添加截图。',
+        confirmText: '删除',
+        cancelText: '取消',
+        confirmColor: '#FF3B30',
+        success: (result) => {
+          if (!result.confirm) {
+            return
+          }
+
+          app.globalData.selectedImages = []
+          this.setCurrentImageState([], 0)
+        },
+        complete: () => {
+          this.isDeleteConfirmOpen = false
+        }
+      })
+      return
+    }
+
+    const images = this.data.images.slice()
+    images.splice(this.data.currentIndex, 1)
+    const currentIndex = Math.min(this.data.currentIndex, images.length - 1)
+    app.globalData.selectedImages = images
+    this.setCurrentImageState(images, currentIndex)
+  },
+
+  selectTool(event) {
+    this.setData({
+      activeTool: event.currentTarget.dataset.tool
+    })
+  },
+
+  switchModel(event) {
+    const index = Number(event.currentTarget.dataset.index)
+    const currentModel = MODELS[index]
+    if (!currentModel) {
+      return
+    }
+
+    const activeColorId = currentModel.colors[0].id
+    const currentFrameAsset = currentModel.colors[0].asset || ''
+    const frameConfig = getFrameConfig(currentModel.id, activeColorId)
+    this.setData({
+      currentModel,
+      currentModelIndex: index,
+      colorOptions: currentModel.colors,
+      activeColorId,
+      showRealFrame: currentModel.id === 'iphone-17-pro' && Boolean(currentFrameAsset),
+      currentFrameAsset,
+      currentScreenStyle: getPreviewScreenStyle(frameConfig)
+    }, () => {
+      this.updateCurrentPreview()
+    })
+  },
+
+  switchColor(event) {
+    const activeColorId = event.currentTarget.dataset.color
+    let activeColor = null
+    for (let index = 0; index < this.data.colorOptions.length; index += 1) {
+      if (this.data.colorOptions[index].id === activeColorId) {
+        activeColor = this.data.colorOptions[index]
+        break
+      }
+    }
+    const currentFrameAsset = activeColor && activeColor.asset ? activeColor.asset : ''
+    const frameConfig = getFrameConfig(this.data.currentModel.id, activeColorId)
+    this.setData({
+      activeColorId,
+      showRealFrame: this.data.currentModel.id === 'iphone-17-pro' && Boolean(currentFrameAsset),
+      currentFrameAsset,
+      currentScreenStyle: getPreviewScreenStyle(frameConfig)
+    }, () => {
+      this.updateCurrentPreview()
+    })
+  },
+
+  switchOrientation(event) {
+    this.setData({
+      orientation: event.currentTarget.dataset.orientation
+    })
+  },
+
+  switchFitMode(event) {
+    if (event.currentTarget.dataset.mode !== 'cover') {
+      wx.showToast({
+        title: '当前统一使用填满屏幕',
+        icon: 'none'
+      })
+    }
+
+    this.setData({
+      fitMode: 'cover'
+    })
+  }
+})
