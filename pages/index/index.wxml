@@ -6,7 +6,7 @@
   <view class="home-main">
     <view class="hero">
       <text class="hero__title">让截图，更像一张作品</text>
-      <text class="hero__subtitle">iPhone、iPad 透明样机生成工具</text>
+      <text class="hero__subtitle">iPhone 17 Pro 透明样机工具</text>
     </view>
 
     <button
@@ -43,6 +43,29 @@
         role="button"
         aria-label="使用说明"
       >使用说明</text>
+    </view>
+  </view>
+
+  <view
+    wx:if="{{isGuideVisible}}"
+    class="guide-overlay"
+    catchtap="keepGuideOpen"
+    catchtouchmove="keepGuideOpen"
+    role="dialog"
+    aria-label="使用说明"
+  >
+    <view class="guide-dialog" catchtap="keepGuideOpen">
+      <text class="guide-dialog__title">使用说明</text>
+      <view class="guide-dialog__content">
+        <text class="guide-dialog__paragraph">选择 1～9 张截图，生成 iPhone 17 Pro 透明样机。支持三种机身颜色、横竖屏和批量保存。</text>
+        <text class="guide-dialog__paragraph">图片仅在本机处理，不会上传。保存时需要相册权限。</text>
+        <text class="guide-dialog__paragraph">本工具独立开发，与 Apple Inc. 无隶属、授权或赞助关系。</text>
+      </view>
+      <button
+        class="guide-dialog__button"
+        catchtap="hideGuide"
+        hover-class="guide-dialog__button--pressed"
+      >我知道了</button>
     </view>
   </view>
 </view>

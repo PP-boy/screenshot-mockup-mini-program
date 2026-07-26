@@ -3,7 +3,8 @@ const app = getApp()
 Page({
   data: {
     statusBarHeight: 20,
-    isChoosing: false
+    isChoosing: false,
+    isGuideVisible: false
   },
 
   onLoad() {
@@ -67,11 +68,18 @@ Page({
   },
 
   showGuide() {
-    wx.showModal({
-      title: '使用说明',
-      content: '选择 1 至 9 张截图后进入编辑页。本阶段可预览单图和多图界面，透明 PNG 合成与保存将在下一阶段开放。',
-      showCancel: false,
-      confirmText: '知道了'
-    })
+    if (this.data.isGuideVisible) {
+      return
+    }
+
+    this.setData({ isGuideVisible: true })
+  },
+
+  hideGuide() {
+    this.setData({ isGuideVisible: false })
+  },
+
+  keepGuideOpen() {
+    // Consume overlay taps and touch moves so the home page stays inactive.
   }
 })

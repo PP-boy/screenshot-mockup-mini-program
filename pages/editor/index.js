@@ -44,59 +44,6 @@ const MODELS = [
         asset: '/assets/device-frames/v1.0/transparent/iphone-17-pro-orange.png'
       }
     ]
-  },
-  {
-    id: 'iphone-17-pro-max',
-    name: 'iPhone 17 Pro Max',
-    shortName: 'iPhone 17 Pro Max',
-    category: 'iPhone',
-    colors: [
-      { id: 'silver', name: '银色', value: '#D9D9D5' },
-      { id: 'blue', name: '深蓝', value: '#183B68' },
-      { id: 'orange', name: '宇宙橙', value: '#D97828' }
-    ]
-  },
-  {
-    id: 'iphone-16-pro',
-    name: 'iPhone 16 Pro',
-    shortName: 'iPhone 16 Pro',
-    category: 'iPhone',
-    colors: [
-      { id: 'black', name: '黑色', value: '#27272A' },
-      { id: 'white', name: '白色', value: '#F7F7F4' },
-      { id: 'natural', name: '原色金属', value: '#B8AEA0' }
-    ]
-  },
-  {
-    id: 'iphone-16-pro-max',
-    name: 'iPhone 16 Pro Max',
-    shortName: 'iPhone 16 Pro Max',
-    category: 'iPhone',
-    colors: [
-      { id: 'black', name: '黑色', value: '#27272A' },
-      { id: 'white', name: '白色', value: '#F7F7F4' },
-      { id: 'natural', name: '原色金属', value: '#B8AEA0' }
-    ]
-  },
-  {
-    id: 'ipad-pro-11',
-    name: 'iPad Pro 11英寸',
-    shortName: 'iPad Pro 11',
-    category: 'iPad',
-    colors: [
-      { id: 'silver', name: '银色', value: '#D9D9D5' },
-      { id: 'space-black', name: '深空黑', value: '#2F3034' }
-    ]
-  },
-  {
-    id: 'ipad-pro-13',
-    name: 'iPad Pro 13英寸',
-    shortName: 'iPad Pro 13',
-    category: 'iPad',
-    colors: [
-      { id: 'silver', name: '银色', value: '#D9D9D5' },
-      { id: 'space-black', name: '深空黑', value: '#2F3034' }
-    ]
   }
 ]
 
@@ -373,14 +320,6 @@ Page({
     if (!this.data.images.length) {
       wx.showToast({
         title: '请先选择截图',
-        icon: 'none'
-      })
-      return false
-    }
-
-    if (this.data.currentModel.id !== 'iphone-17-pro') {
-      wx.showToast({
-        title: '当前仅支持 iPhone 17 Pro',
         icon: 'none'
       })
       return false

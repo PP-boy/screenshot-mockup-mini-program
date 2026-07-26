@@ -38,23 +38,6 @@
         ></image>
       </view>
 
-      <view
-        wx:elif="{{currentImage}}"
-        class="placeholder-device placeholder-device--{{currentModel.category === 'iPad' ? 'ipad' : 'iphone'}} placeholder-device--{{orientation}}"
-      >
-        <image
-          wx:if="{{currentImage}}"
-          class="placeholder-device__screen"
-          src="{{currentImage.tempFilePath}}"
-          mode="{{fitMode === 'contain' ? 'aspectFit' : 'aspectFill'}}"
-        ></image>
-        <view class="placeholder-device__camera"></view>
-        <view class="placeholder-device__label">
-          <text class="placeholder-device__name">{{currentModel.shortName}}</text>
-          <text class="placeholder-device__hint">阶段三接入机壳</text>
-        </view>
-      </view>
-
       <view wx:else class="preview-empty">
         <button
           class="preview-empty__button"
@@ -136,12 +119,9 @@
 
       <view class="options-shell">
         <view class="options-main">
-          <scroll-view
+          <view
             wx:if="{{activeTool === 'model'}}"
             class="model-track"
-            scroll-x
-            enhanced
-            show-scrollbar="{{false}}"
           >
             <view class="model-track__inner">
               <button
@@ -152,14 +132,14 @@
                 data-index="{{index}}"
                 bindtap="switchModel"
               >
-                <view class="model-card__shape model-card__shape--{{item.category === 'iPad' ? 'ipad' : 'iphone'}}">
-                  <view wx:if="{{item.category === 'iPhone'}}" class="model-card__island"></view>
+                <view class="model-card__shape model-card__shape--iphone">
+                  <view class="model-card__island"></view>
                 </view>
                 <text class="model-card__name">{{item.shortName}}</text>
                 <text wx:if="{{item.recommended}}" class="model-card__recommended">推荐</text>
               </button>
             </view>
-          </scroll-view>
+          </view>
 
           <view wx:elif="{{activeTool === 'color'}}" class="option-row">
             <button
