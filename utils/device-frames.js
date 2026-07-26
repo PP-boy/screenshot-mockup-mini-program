@@ -4,6 +4,13 @@ const IPHONE_17_PRO = {
     width: 853,
     height: 1844
   },
+  obstructionRect: {
+    x: 333,
+    y: 213,
+    width: 188,
+    height: 58
+  },
+  safeGap: 12,
   colors: {
     silver: {
       asset: '/assets/device-frames/v1.0/transparent/iphone-17-pro-silver.png',
@@ -58,7 +65,9 @@ function getFrameConfig(modelId, colorId) {
     asset: color.asset,
     screenBackground: color.screenBackground,
     screenRect: color.screenRect,
-    screenRadius: color.screenRadius
+    screenRadius: color.screenRadius,
+    obstructionRect: IPHONE_17_PRO.obstructionRect,
+    safeGap: IPHONE_17_PRO.safeGap
   }
 }
 

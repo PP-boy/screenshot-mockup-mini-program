@@ -22,7 +22,7 @@
       >
         <view
           class="real-device__screen"
-          style="{{currentScreenStyle}}"
+          style="{{currentScreenStyle}}; background-color: {{currentScreenBackgroundColor}};"
         >
           <image
             class="real-device__content"
@@ -189,15 +189,20 @@
 
           <view wx:else class="option-row">
             <button
-              class="option-pill {{fitMode === 'contain' ? 'option-pill--active' : ''}}"
-              data-mode="contain"
-              bindtap="switchFitMode"
-            >完整显示</button>
-            <button
               class="option-pill {{fitMode === 'cover' ? 'option-pill--active' : ''}}"
               data-mode="cover"
               bindtap="switchFitMode"
-            >填满屏幕</button>
+            >铺满裁切</button>
+            <button
+              class="option-pill {{fitMode === 'contain' ? 'option-pill--active' : ''}}"
+              data-mode="contain"
+              bindtap="switchFitMode"
+            >完整留白</button>
+            <button
+              class="option-pill {{fitMode === 'safe' ? 'option-pill--active' : ''}}"
+              data-mode="safe"
+              bindtap="switchFitMode"
+            >避开灵动岛</button>
           </view>
         </view>
       </view>

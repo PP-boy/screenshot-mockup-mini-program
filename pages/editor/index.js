@@ -3,10 +3,16 @@ const {
   getFrameConfig,
   getPreviewScreenStyle
 } = require('../../utils/device-frames')
-const { composeTransparentPng } = require('../../utils/canvas-composer')
 const {
-  getCoverPreviewStyle,
-  getCoverRect
+  composeTransparentPng,
+  resolveAdaptiveBackgroundColor
+} = require('../../utils/canvas-composer')
+const {
+  FIT_MODE_CONTAIN,
+  FIT_MODE_COVER,
+  FIT_MODE_SAFE,
+  getCompositionLayout,
+  getImagePreviewStyle
 } = require('../../utils/image-layout')
 
 const DEFAULT_FRAME_CONFIG = getFrameConfig('iphone-17-pro', 'silver')
@@ -112,6 +118,7 @@ Page({
     currentFrameAsset: MODELS[0].colors[0].asset,
     currentScreenStyle: getPreviewScreenStyle(DEFAULT_FRAME_CONFIG),
     currentPreviewImageStyle: '',
+    currentScreenBackgroundColor: 'transparent',
     isLongScreenshot: false,
     isChoosingMore: false,
     isSaving: false
@@ -132,6 +139,8 @@ Page({
 
   onUnload() {
     this.exportCanvas = null
+    this.previewSampleCanvas = null
+    this.adaptiveBackgroundCache = null
   },
 
   onShow() {
@@ -152,6 +161,7 @@ Page({
         currentIndex: 0,
         currentImage: null,
         currentPreviewImageStyle: '',
+        currentScreenBackgroundColor: 'transparent',
         isLongScreenshot: false
       })
       return
@@ -188,13 +198,18 @@ Page({
 
   async updateCurrentPreview() {
     const currentImage = this.data.currentImage
+    const currentModelId = this.data.currentModel.id
+    const activeColorId = this.data.activeColorId
+    const fitMode = this.data.fitMode
+    const orientation = this.data.orientation
     const frameConfig = getFrameConfig(
-      this.data.currentModel.id,
-      this.data.activeColorId
+      currentModelId,
+      activeColorId
     )
     if (!currentImage || !frameConfig) {
       this.setData({
         currentPreviewImageStyle: '',
+        currentScreenBackgroundColor: 'transparent',
         isLongScreenshot: false
       })
       return
@@ -211,6 +226,7 @@ Page({
     if (!image.width || !image.height) {
       this.setData({
         currentPreviewImageStyle: '',
+        currentScreenBackgroundColor: 'transparent',
         isLongScreenshot: false
       })
       return
@@ -229,20 +245,56 @@ Page({
       })
     }
 
-    const coverRect = getCoverRect(
-      image.width,
-      image.height,
-      frameConfig.screenRect
-    )
+    const compositionLayout = getCompositionLayout({
+      sourceWidth: image.width,
+      sourceHeight: image.height,
+      frameConfig,
+      orientation,
+      fitMode
+    })
+    let backgroundColor = 'transparent'
+
+    try {
+      backgroundColor = await this.getPreviewAdaptiveBackgroundColor(
+        image,
+        compositionLayout.backgroundSampling
+      )
+    } catch (error) {
+      if (!this.hasShownAdaptiveColorError) {
+        this.hasShownAdaptiveColorError = true
+        wx.showToast({
+          title: '无法读取截图背景色',
+          icon: 'none'
+        })
+      }
+      return
+    }
+
+    if (
+      !this.data.currentImage ||
+      this.data.currentImage.tempFilePath !== image.tempFilePath ||
+      this.data.currentModel.id !== currentModelId ||
+      this.data.activeColorId !== activeColorId ||
+      this.data.fitMode !== fitMode ||
+      this.data.orientation !== orientation
+    ) {
+      return
+    }
+
     this.setData({
-      currentPreviewImageStyle: getCoverPreviewStyle(
-        coverRect,
+      currentPreviewImageStyle: getImagePreviewStyle(
+        compositionLayout.previewImageLayout,
         frameConfig.screenRect
       ),
-      isLongScreenshot: coverRect.isLongScreenshot
+      currentScreenBackgroundColor: backgroundColor,
+      isLongScreenshot: compositionLayout.isLongScreenshot
     })
 
-    if (coverRect.isLongScreenshot && !this.hasShownLongScreenshotHint) {
+    if (
+      (fitMode === FIT_MODE_COVER || fitMode === FIT_MODE_SAFE) &&
+      compositionLayout.isLongScreenshot &&
+      !this.hasShownLongScreenshotHint
+    ) {
       this.hasShownLongScreenshotHint = true
       wx.showToast({
         title: '长截图将按手机屏幕比例裁切展示',
@@ -250,6 +302,49 @@ Page({
         duration: 2600
       })
     }
+  },
+
+  preparePreviewSampleCanvas() {
+    if (this.previewSampleCanvas) {
+      return Promise.resolve(this.previewSampleCanvas)
+    }
+
+    const canvas = wx.createOffscreenCanvas({
+      type: '2d',
+      width: 8,
+      height: 2
+    })
+    if (!canvas) {
+      return Promise.reject(new Error('canvas-not-ready'))
+    }
+
+    this.previewSampleCanvas = canvas
+    return Promise.resolve(canvas)
+  },
+
+  async getPreviewAdaptiveBackgroundColor(image, samplingMode = 'edges') {
+    if (!this.adaptiveBackgroundCache) {
+      this.adaptiveBackgroundCache = Object.create(null)
+    }
+
+    const cacheKey = `${image.tempFilePath}:${samplingMode}`
+    const cachedColor = this.adaptiveBackgroundCache[cacheKey]
+    if (cachedColor) {
+      return cachedColor
+    }
+
+    const canvas = await this.preparePreviewSampleCanvas()
+    const result = await resolveAdaptiveBackgroundColor(
+      canvas,
+      image.tempFilePath,
+      samplingMode
+    )
+    if (!result || !result.color) {
+      throw new Error('adaptive-color-sampling-failed')
+    }
+
+    this.adaptiveBackgroundCache[cacheKey] = result.color
+    return result.color
   },
 
   goBack() {
@@ -291,14 +386,6 @@ Page({
       return false
     }
 
-    if (this.data.orientation !== 'portrait') {
-      wx.showToast({
-        title: '当前仅支持竖屏保存',
-        icon: 'none'
-      })
-      return false
-    }
-
     const hasUnreadableImage = this.data.images.some((image) => (
       !image || !image.tempFilePath
     ))
@@ -322,6 +409,9 @@ Page({
     let isLoading = false
     const images = this.data.images.slice()
     const imageCount = images.length
+    const orientation = this.data.orientation
+    const fitMode = this.data.fitMode
+    const adaptiveBackgroundCache = this.adaptiveBackgroundCache || {}
 
     try {
       try {
@@ -357,15 +447,23 @@ Page({
         })
 
         try {
-          await composeTransparentPng({
+          const compositionResult = await composeTransparentPng({
             canvas,
             screenshotPath: images[index].tempFilePath,
-            frameConfig
+            frameConfig,
+            orientation,
+            fitMode,
+            adaptiveBackgroundColor: adaptiveBackgroundCache[
+              `${images[index].tempFilePath}:${fitMode === FIT_MODE_SAFE ? 'top' : 'edges'}`
+            ] || null
           })
           await this.waitForCanvasFlush()
           const tempFilePath = await this.exportCanvasToPng(
             canvas,
-            frameConfig.canvas,
+            {
+              width: compositionResult.width,
+              height: compositionResult.height
+            },
             index
           )
           exportPaths.push(tempFilePath)
@@ -390,7 +488,7 @@ Page({
       wx.hideLoading()
       isLoading = false
       wx.showToast({
-        title: imageCount === 1 ? '已保存到相册' : `已保存${imageCount}张图片`,
+        title: imageCount === 1 ? '已保存到相册' : `已保存 ${imageCount} 张图片`,
         icon: 'success'
       })
     } catch (error) {
@@ -449,6 +547,8 @@ Page({
       reason = 'PNG 文件生成失败'
     } else if (errorMessage === 'offscreen-export-not-supported') {
       reason = '当前设备不支持离屏导出'
+    } else if (errorMessage === 'adaptive-color-sampling-failed') {
+      reason = '无法读取截图背景色'
     } else if (
       nativeMessage.indexOf('auth deny') !== -1 ||
       nativeMessage.indexOf('authorize') !== -1
@@ -784,21 +884,32 @@ Page({
   },
 
   switchOrientation(event) {
+    const orientation = event.currentTarget.dataset.orientation
+    if (orientation !== 'portrait' && orientation !== 'landscape') {
+      return
+    }
+
     this.setData({
-      orientation: event.currentTarget.dataset.orientation
+      orientation
+    }, () => {
+      this.updateCurrentPreview()
     })
   },
 
   switchFitMode(event) {
-    if (event.currentTarget.dataset.mode !== 'cover') {
-      wx.showToast({
-        title: '当前统一使用填满屏幕',
-        icon: 'none'
-      })
+    const fitMode = event.currentTarget.dataset.mode
+    if (
+      fitMode !== FIT_MODE_CONTAIN &&
+      fitMode !== FIT_MODE_COVER &&
+      fitMode !== FIT_MODE_SAFE
+    ) {
+      return
     }
 
     this.setData({
-      fitMode: 'cover'
+      fitMode
+    }, () => {
+      this.updateCurrentPreview()
     })
   }
 })

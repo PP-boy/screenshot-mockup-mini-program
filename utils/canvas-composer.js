@@ -1,7 +1,22 @@
-const { getCoverRect } = require('./image-layout')
+const {
+  FIT_MODE_CONTAIN,
+  FIT_MODE_COVER,
+  FIT_MODE_SAFE,
+  ORIENTATION_LANDSCAPE,
+  getAdaptiveBackgroundColor,
+  getColorLuminance,
+  getCompositionLayout,
+  getImageLayout,
+  getSourceSamplingRects
+} = require('./image-layout')
 
 function calculateAspectCoverRect(sourceWidth, sourceHeight, targetRect) {
-  const coverRect = getCoverRect(sourceWidth, sourceHeight, targetRect)
+  const coverRect = getImageLayout(
+    sourceWidth,
+    sourceHeight,
+    targetRect,
+    FIT_MODE_COVER
+  )
   return {
     x: coverRect.drawX,
     y: coverRect.drawY,
@@ -40,70 +55,373 @@ function loadCanvasImage(canvas, source) {
   })
 }
 
+function resetContextTransform(context) {
+  if (context && typeof context.setTransform === 'function') {
+    context.setTransform(1, 0, 0, 1, 0, 0)
+  }
+}
+
+function readPixelSamples(imageData) {
+  const samples = []
+  const data = imageData && imageData.data ? imageData.data : []
+
+  for (let index = 0; index + 3 < data.length; index += 4) {
+    samples.push({
+      r: data[index],
+      g: data[index + 1],
+      b: data[index + 2],
+      a: data[index + 3]
+    })
+  }
+
+  return samples
+}
+
+function sampleWholeImageLuminance(context, image) {
+  context.clearRect(0, 0, 1, 1)
+  context.drawImage(
+    image,
+    0,
+    0,
+    image.width,
+    image.height,
+    0,
+    0,
+    1,
+    1
+  )
+  const imageData = context.getImageData(0, 0, 1, 1)
+  const sample = readPixelSamples(imageData)[0]
+  context.clearRect(0, 0, 1, 1)
+
+  if (!sample || sample.a <= 0) {
+    throw new Error('adaptive-color-sampling-failed')
+  }
+
+  return getColorLuminance(sample.r, sample.g, sample.b)
+}
+
+function sampleAdaptiveBackgroundColor(context, image, samplingMode = 'edges') {
+  if (
+    !context ||
+    !image ||
+    !image.width ||
+    !image.height ||
+    typeof context.getImageData !== 'function'
+  ) {
+    throw new Error('adaptive-color-sampling-failed')
+  }
+
+  resetContextTransform(context)
+  const samplingRects = getSourceSamplingRects(
+    image.width,
+    image.height,
+    samplingMode
+  )
+  context.clearRect(0, 0, samplingRects.length, 2)
+
+  samplingRects.forEach((rect, index) => {
+    context.drawImage(
+      image,
+      rect.x,
+      rect.y,
+      rect.width,
+      rect.height,
+      index,
+      0,
+      1,
+      1
+    )
+  })
+
+  let samples = []
+  try {
+    samples = readPixelSamples(
+      context.getImageData(0, 0, samplingRects.length, 1)
+    )
+  } catch (error) {
+    context.clearRect(0, 0, samplingRects.length, 2)
+    throw new Error('adaptive-color-sampling-failed')
+  }
+
+  context.clearRect(0, 0, samplingRects.length, 2)
+  const hasVisibleSample = samples.some((sample) => sample.a > 0)
+  if (hasVisibleSample) {
+    return getAdaptiveBackgroundColor(samples)
+  }
+
+  try {
+    const fallbackLuminance = sampleWholeImageLuminance(context, image)
+    return getAdaptiveBackgroundColor([], fallbackLuminance)
+  } catch (error) {
+    throw new Error('adaptive-color-sampling-failed')
+  }
+}
+
+async function resolveAdaptiveBackgroundColor(
+  canvas,
+  screenshotPath,
+  samplingMode = 'edges'
+) {
+  if (!canvas || !screenshotPath) {
+    throw new Error('invalid-sampling-options')
+  }
+
+  const minimumWidth = samplingMode === 'top' ? 3 : 8
+  if (canvas.width < minimumWidth) {
+    canvas.width = minimumWidth
+  }
+  if (canvas.height < 2) {
+    canvas.height = 2
+  }
+
+  const screenshot = await loadCanvasImage(canvas, screenshotPath)
+  const context = canvas.getContext('2d')
+  const result = sampleAdaptiveBackgroundColor(
+    context,
+    screenshot,
+    samplingMode
+  )
+  resetContextTransform(context)
+  context.clearRect(0, 0, canvas.width, canvas.height)
+  return result
+}
+
+function validateCoverLayout(layout, targetRect) {
+  const tolerance = 0.01
+  const right = layout.drawX + layout.drawWidth
+  const bottom = layout.drawY + layout.drawHeight
+  const targetRight = targetRect.x + targetRect.width
+  const targetBottom = targetRect.y + targetRect.height
+  const fillsTarget = (
+    layout.drawWidth + tolerance >= targetRect.width &&
+    layout.drawHeight + tolerance >= targetRect.height &&
+    layout.drawX <= targetRect.x + tolerance &&
+    layout.drawY <= targetRect.y + tolerance &&
+    right + tolerance >= targetRight &&
+    bottom + tolerance >= targetBottom
+  )
+
+  if (!fillsTarget) {
+    throw new Error('cover-layout-gap')
+  }
+}
+
+function drawOrientedImage(context, image, drawRect, orientation) {
+  if (orientation !== ORIENTATION_LANDSCAPE) {
+    context.drawImage(
+      image,
+      drawRect.x,
+      drawRect.y,
+      drawRect.width,
+      drawRect.height
+    )
+    return
+  }
+
+  context.save()
+  try {
+    context.translate(drawRect.x + drawRect.width, drawRect.y)
+    context.rotate(Math.PI / 2)
+    context.drawImage(image, 0, 0, drawRect.height, drawRect.width)
+  } finally {
+    context.restore()
+  }
+}
+
+function drawOrientedFrame(
+  context,
+  frame,
+  portraitCanvas,
+  outputCanvas,
+  orientation
+) {
+  if (orientation !== ORIENTATION_LANDSCAPE) {
+    context.drawImage(
+      frame,
+      0,
+      0,
+      portraitCanvas.width,
+      portraitCanvas.height
+    )
+    return
+  }
+
+  context.save()
+  try {
+    context.translate(outputCanvas.width, 0)
+    context.rotate(Math.PI / 2)
+    context.drawImage(
+      frame,
+      0,
+      0,
+      portraitCanvas.width,
+      portraitCanvas.height
+    )
+  } finally {
+    context.restore()
+  }
+}
+
+function drawComposition(options) {
+  const {
+    context,
+    screenshot,
+    frame,
+    frameConfig,
+    compositionLayout,
+    backgroundColor
+  } = options
+  const {
+    canvas,
+    portraitCanvas,
+    screenRect,
+    imageLayout,
+    orientation,
+    fitMode
+  } = compositionLayout
+
+  if (fitMode === FIT_MODE_COVER) {
+    validateCoverLayout(imageLayout, screenRect)
+  }
+
+  if (!backgroundColor) {
+    throw new Error('adaptive-color-sampling-failed')
+  }
+
+  context.save()
+  try {
+    createRoundedRectPath(context, screenRect, frameConfig.screenRadius)
+    context.clip()
+
+    context.globalAlpha = 1
+    context.globalCompositeOperation = 'source-over'
+    context.fillStyle = backgroundColor
+    context.fillRect(
+      screenRect.x,
+      screenRect.y,
+      screenRect.width,
+      screenRect.height
+    )
+
+    context.globalAlpha = 1
+    context.globalCompositeOperation = 'source-over'
+    drawOrientedImage(
+      context,
+      screenshot,
+      compositionLayout.drawRect,
+      orientation
+    )
+  } finally {
+    context.restore()
+  }
+
+  context.globalAlpha = 1
+  context.globalCompositeOperation = 'source-over'
+  drawOrientedFrame(
+    context,
+    frame,
+    portraitCanvas,
+    canvas,
+    orientation
+  )
+}
+
 async function composeTransparentPng(options) {
   const {
     canvas,
     screenshotPath,
     frameConfig
   } = options
+  const fitMode = options.fitMode || FIT_MODE_COVER
 
   if (!canvas || !screenshotPath || !frameConfig) {
     throw new Error('invalid-compose-options')
   }
+  if (
+    fitMode !== FIT_MODE_COVER &&
+    fitMode !== FIT_MODE_CONTAIN &&
+    fitMode !== FIT_MODE_SAFE
+  ) {
+    throw new Error('invalid-fit-mode')
+  }
 
-  const {
-    canvas: canvasSize,
-    asset,
-    screenRect,
-    screenRadius
-  } = frameConfig
-
-  canvas.width = canvasSize.width
-  canvas.height = canvasSize.height
+  const orientation = options.orientation
+  const compositionLayout = getCompositionLayout({
+    sourceWidth: options.sourceWidth || 1,
+    sourceHeight: options.sourceHeight || 1,
+    frameConfig,
+    orientation,
+    fitMode
+  })
+  canvas.width = compositionLayout.canvas.width
+  canvas.height = compositionLayout.canvas.height
 
   const context = canvas.getContext('2d')
   const [screenshot, frame] = await Promise.all([
     loadCanvasImage(canvas, screenshotPath),
-    loadCanvasImage(canvas, asset)
+    loadCanvasImage(canvas, frameConfig.asset)
   ])
+  const finalLayout = getCompositionLayout({
+    sourceWidth: screenshot.width,
+    sourceHeight: screenshot.height,
+    frameConfig,
+    orientation,
+    fitMode
+  })
+  let backgroundResult = null
 
+  if (options.adaptiveBackgroundColor) {
+    backgroundResult = {
+      color: options.adaptiveBackgroundColor,
+      luminance: null,
+      usedFallback: false
+    }
+  } else {
+    backgroundResult = sampleAdaptiveBackgroundColor(
+      context,
+      screenshot,
+      finalLayout.backgroundSampling
+    )
+  }
+
+  resetContextTransform(context)
   context.clearRect(0, 0, canvas.width, canvas.height)
-  context.save()
-  createRoundedRectPath(context, screenRect, screenRadius)
-  context.clip()
-
-  const coverRect = getCoverRect(
-    screenshot.width,
-    screenshot.height,
-    screenRect
-  )
-  context.drawImage(
+  drawComposition({
+    context,
     screenshot,
-    coverRect.drawX,
-    coverRect.drawY,
-    coverRect.drawWidth,
-    coverRect.drawHeight
-  )
-  context.restore()
-
-  context.drawImage(frame, 0, 0, canvas.width, canvas.height)
+    frame,
+    frameConfig,
+    compositionLayout: finalLayout,
+    backgroundColor: backgroundResult ? backgroundResult.color : null
+  })
 
   return {
     width: canvas.width,
     height: canvas.height,
-    drawRect: {
-      x: coverRect.drawX,
-      y: coverRect.drawY,
-      width: coverRect.drawWidth,
-      height: coverRect.drawHeight
-    },
-    crop: coverRect.crop,
-    isLongScreenshot: coverRect.isLongScreenshot,
-    verticalAlignment: coverRect.verticalAlignment
+    orientation: finalLayout.orientation,
+    fitMode: finalLayout.fitMode,
+    screenRect: finalLayout.screenRect,
+    portraitScreenRect: finalLayout.portraitScreenRect,
+    obstructionRect: finalLayout.obstructionRect,
+    contentRect: finalLayout.contentRect,
+    drawRect: finalLayout.drawRect,
+    previewDrawRect: finalLayout.previewDrawRect,
+    crop: finalLayout.imageLayout.crop,
+    remaining: finalLayout.imageLayout.remaining,
+    backgroundColor: backgroundResult ? backgroundResult.color : null,
+    isLongScreenshot: finalLayout.isLongScreenshot,
+    verticalAlignment: finalLayout.imageLayout.verticalAlignment,
+    horizontalAlignment: finalLayout.imageLayout.horizontalAlignment
   }
 }
 
 module.exports = {
   calculateAspectCoverRect,
-  composeTransparentPng
+  composeTransparentPng,
+  drawOrientedFrame,
+  drawOrientedImage,
+  resolveAdaptiveBackgroundColor,
+  sampleAdaptiveBackgroundColor,
+  validateCoverLayout
 }
