@@ -1,6 +1,7 @@
 const app = getApp()
 const {
   getFrameConfig,
+  getPreviewFrameStyle,
   getPreviewScreenStyle
 } = require('../../utils/device-frames')
 const {
@@ -12,7 +13,8 @@ const {
   FIT_MODE_COVER,
   FIT_MODE_SAFE,
   getCompositionLayout,
-  getImagePreviewStyle
+  getImagePreviewStyle,
+  getNormalizedImageSize
 } = require('../../utils/image-layout')
 
 const DEFAULT_FRAME_CONFIG = getFrameConfig('iphone-17-pro', 'silver')
@@ -63,6 +65,7 @@ Page({
     activeTool: 'model',
     showRealFrame: true,
     currentFrameAsset: MODELS[0].colors[0].asset,
+    currentFrameStyle: getPreviewFrameStyle(DEFAULT_FRAME_CONFIG),
     currentScreenStyle: getPreviewScreenStyle(DEFAULT_FRAME_CONFIG),
     currentPreviewImageStyle: '',
     currentScreenBackgroundColor: 'transparent',
@@ -125,7 +128,7 @@ Page({
   },
 
   ensureImageDimensions(image) {
-    if (image && image.width && image.height) {
+    if (image && image.imageInfoResolved && image.width && image.height) {
       return Promise.resolve(image)
     }
 
@@ -133,12 +136,36 @@ Page({
       wx.getImageInfo({
         src: image.tempFilePath,
         success: (result) => {
+          const rawWidth = result.width || image.width || 0
+          const rawHeight = result.height || image.height || 0
+          const exifOrientation = result.orientation || 'up'
+          let normalizedSize = null
+          try {
+            normalizedSize = getNormalizedImageSize(
+              rawWidth,
+              rawHeight,
+              exifOrientation
+            )
+          } catch (error) {
+            normalizedSize = {
+              width: rawWidth,
+              height: rawHeight
+            }
+          }
+
           resolve(Object.assign({}, image, {
-            width: result.width || 0,
-            height: result.height || 0
+            width: normalizedSize.width,
+            height: normalizedSize.height,
+            rawWidth,
+            rawHeight,
+            exifOrientation,
+            imageInfoResolved: true
           }))
         },
-        fail: () => resolve(image)
+        fail: () => resolve(Object.assign({}, image, {
+          exifOrientation: image.exifOrientation || 'up',
+          imageInfoResolved: true
+        }))
       })
     })
   },
@@ -231,7 +258,10 @@ Page({
     this.setData({
       currentPreviewImageStyle: getImagePreviewStyle(
         compositionLayout.previewImageLayout,
-        frameConfig.screenRect
+        compositionLayout.portraitScreenRect,
+        {
+          rotation: compositionLayout.previewRotation
+        }
       ),
       currentScreenBackgroundColor: backgroundColor,
       isLongScreenshot: compositionLayout.isLongScreenshot
@@ -346,27 +376,48 @@ Page({
 
     this.setData({ isSaving: true })
     let isLoading = false
-    const images = this.data.images.slice()
-    const imageCount = images.length
-    const orientation = this.data.orientation
-    const fitMode = this.data.fitMode
-    const adaptiveBackgroundCache = this.adaptiveBackgroundCache || {}
 
     try {
+      let images = this.data.images.slice()
+      let successTitle = images.length === 1
+        ? '已保存到相册'
+        : `已保存 ${images.length} 张图片`
+
+      if (images.length > 1) {
+        const saveScope = await this.chooseSaveScope(images.length)
+        if (!saveScope) {
+          return
+        }
+
+        if (saveScope === 'current') {
+          const currentImage = images[this.data.currentIndex]
+          if (!currentImage) {
+            throw new Error('image-not-found')
+          }
+          images = [currentImage]
+          successTitle = '已保存当前图片'
+        }
+      }
+
+      const imageCount = images.length
+      const orientation = this.data.orientation
+      const fitMode = this.data.fitMode
+      const adaptiveBackgroundCache = this.adaptiveBackgroundCache || {}
+
       try {
         await this.ensureAlbumPermission()
       } catch (error) {
         if (error && error.code === 'permission-guided') {
           throw error
         }
-        throw this.createBatchSaveError(error, 0, 'permission', 0)
+        throw this.createBatchSaveError(
+          error,
+          0,
+          'permission',
+          0,
+          imageCount
+        )
       }
-
-      wx.showLoading({
-        title: `正在生成 1/${imageCount}`,
-        mask: true
-      })
-      isLoading = true
 
       const frameConfig = getFrameConfig(
         this.data.currentModel.id,
@@ -377,57 +428,55 @@ Page({
       }
 
       const canvas = await this.prepareExportCanvas()
-      const exportPaths = []
 
       for (let index = 0; index < images.length; index += 1) {
         wx.showLoading({
-          title: `正在生成 ${index + 1}/${imageCount}`,
+          title: `正在保存 ${index + 1}/${imageCount}`,
           mask: true
         })
+        isLoading = true
+        let currentStage = 'generate'
 
         try {
+          const image = await this.ensureImageDimensions(images[index])
           const compositionResult = await composeTransparentPng({
             canvas,
-            screenshotPath: images[index].tempFilePath,
+            screenshotPath: image.tempFilePath,
+            sourceWidth: image.width,
+            sourceHeight: image.height,
+            sourceRawWidth: image.rawWidth,
+            sourceRawHeight: image.rawHeight,
+            sourceExifOrientation: image.exifOrientation,
             frameConfig,
             orientation,
             fitMode,
             adaptiveBackgroundColor: adaptiveBackgroundCache[
-              `${images[index].tempFilePath}:${fitMode === FIT_MODE_SAFE ? 'top' : 'edges'}`
+              `${image.tempFilePath}:${fitMode === FIT_MODE_SAFE ? 'top' : 'edges'}`
             ] || null
           })
           await this.waitForCanvasFlush()
           const tempFilePath = await this.exportCanvasToPng(
             canvas,
-            {
-              width: compositionResult.width,
-              height: compositionResult.height
-            },
+            compositionResult.exportRect,
             index
           )
-          exportPaths.push(tempFilePath)
+          currentStage = 'save'
+          await this.savePngToAlbum(tempFilePath)
         } catch (error) {
-          throw this.createBatchSaveError(error, index, 'generate', 0)
-        }
-      }
-
-      for (let index = 0; index < exportPaths.length; index += 1) {
-        wx.showLoading({
-          title: `正在保存 ${index + 1}/${imageCount}`,
-          mask: true
-        })
-
-        try {
-          await this.savePngToAlbum(exportPaths[index])
-        } catch (error) {
-          throw this.createBatchSaveError(error, index, 'save', index)
+          throw this.createBatchSaveError(
+            error,
+            index,
+            currentStage,
+            index,
+            imageCount
+          )
         }
       }
 
       wx.hideLoading()
       isLoading = false
       wx.showToast({
-        title: imageCount === 1 ? '已保存到相册' : `已保存 ${imageCount} 张图片`,
+        title: successTitle,
         icon: 'success'
       })
     } catch (error) {
@@ -443,7 +492,24 @@ Page({
     }
   },
 
-  createBatchSaveError(error, index, stage, savedCount) {
+  chooseSaveScope(imageCount) {
+    return new Promise((resolve) => {
+      wx.showActionSheet({
+        itemList: [
+          '保存当前图片',
+          `保存全部 ${imageCount} 张`
+        ],
+        success: (result) => {
+          resolve(result.tapIndex === 0 ? 'current' : 'all')
+        },
+        fail: () => {
+          resolve(null)
+        }
+      })
+    })
+  },
+
+  createBatchSaveError(error, index, stage, savedCount, totalCount) {
     const batchError = error instanceof Error
       ? error
       : new Error(error && error.errMsg ? error.errMsg : 'unknown-save-error')
@@ -453,6 +519,7 @@ Page({
     batchError.imageIndex = index
     batchError.stage = stage
     batchError.savedCount = savedCount
+    batchError.totalCount = totalCount || this.data.images.length
     return batchError
   },
 
@@ -461,6 +528,9 @@ Page({
       ? error.imageIndex + 1
       : 1
     const savedCount = error && error.savedCount ? error.savedCount : 0
+    const totalCount = error && error.totalCount
+      ? error.totalCount
+      : this.data.images.length
     const errorMessage = error && error.message ? error.message : ''
     const nativeMessage = error && error.errMsg ? error.errMsg : ''
     let reason = '处理失败，请重试'
@@ -497,10 +567,7 @@ Page({
       reason = '写入相册失败，请检查权限或存储空间'
     }
 
-    let content = `第 ${imageNumber} 张图片${error && error.stage === 'save' ? '保存' : '生成'}失败：${reason}。`
-    if (savedCount > 0) {
-      content += `前 ${savedCount} 张已保存。`
-    }
+    const content = `已保存 ${savedCount}/${totalCount}，第 ${imageNumber} 张保存失败：${reason}。`
 
     wx.showModal({
       title: '保存失败',
@@ -580,16 +647,16 @@ Page({
     })
   },
 
-  exportCanvasToPng(canvas, canvasSize, exportIndex = 0) {
+  exportCanvasToPng(canvas, exportRect, exportIndex = 0) {
     return new Promise((resolve, reject) => {
       wx.canvasToTempFilePath({
         canvas,
-        x: 0,
-        y: 0,
-        width: canvasSize.width,
-        height: canvasSize.height,
-        destWidth: canvasSize.width,
-        destHeight: canvasSize.height,
+        x: exportRect.x,
+        y: exportRect.y,
+        width: exportRect.width,
+        height: exportRect.height,
+        destWidth: exportRect.width,
+        destHeight: exportRect.height,
         fileType: 'png',
         quality: 1,
         success: (result) => {
@@ -601,18 +668,45 @@ Page({
           resolve(result.tempFilePath)
         },
         fail: () => {
-          this.writeOffscreenCanvasPng(canvas, exportIndex).then(resolve).catch(reject)
+          this.writeOffscreenCanvasPng(
+            canvas,
+            exportRect,
+            exportIndex
+          ).then(resolve).catch(reject)
         }
       }, this)
     })
   },
 
-  writeOffscreenCanvasPng(canvas, exportIndex = 0) {
+  writeOffscreenCanvasPng(canvas, exportRect, exportIndex = 0) {
     return new Promise((resolve, reject) => {
       try {
-        const dataUrlCanvas = typeof canvas.toDataURL === 'function'
-          ? canvas
-          : canvas.getContext('2d').canvas
+        const cropCanvas = wx.createOffscreenCanvas({
+          type: '2d',
+          width: exportRect.width,
+          height: exportRect.height
+        })
+        if (!cropCanvas) {
+          reject(new Error('offscreen-export-not-supported'))
+          return
+        }
+
+        const cropContext = cropCanvas.getContext('2d')
+        cropContext.clearRect(0, 0, exportRect.width, exportRect.height)
+        cropContext.drawImage(
+          canvas,
+          exportRect.x,
+          exportRect.y,
+          exportRect.width,
+          exportRect.height,
+          0,
+          0,
+          exportRect.width,
+          exportRect.height
+        )
+        const dataUrlCanvas = typeof cropCanvas.toDataURL === 'function'
+          ? cropCanvas
+          : cropContext.canvas
         if (!dataUrlCanvas || typeof dataUrlCanvas.toDataURL !== 'function') {
           reject(new Error('offscreen-export-not-supported'))
           return
@@ -795,6 +889,7 @@ Page({
       activeColorId,
       showRealFrame: currentModel.id === 'iphone-17-pro' && Boolean(currentFrameAsset),
       currentFrameAsset,
+      currentFrameStyle: getPreviewFrameStyle(frameConfig),
       currentScreenStyle: getPreviewScreenStyle(frameConfig)
     }, () => {
       this.updateCurrentPreview()
@@ -816,6 +911,7 @@ Page({
       activeColorId,
       showRealFrame: this.data.currentModel.id === 'iphone-17-pro' && Boolean(currentFrameAsset),
       currentFrameAsset,
+      currentFrameStyle: getPreviewFrameStyle(frameConfig),
       currentScreenStyle: getPreviewScreenStyle(frameConfig)
     }, () => {
       this.updateCurrentPreview()

@@ -207,26 +207,105 @@ function validateCoverLayout(layout, targetRect) {
   }
 }
 
-function drawOrientedImage(context, image, drawRect, orientation) {
-  if (orientation !== ORIENTATION_LANDSCAPE) {
-    context.drawImage(
-      image,
-      drawRect.x,
-      drawRect.y,
-      drawRect.width,
-      drawRect.height
-    )
-    return
+function drawExifNormalizedImage(
+  context,
+  image,
+  width,
+  height,
+  exifOrientation
+) {
+  const orientation = exifOrientation || 'up'
+  if (orientation === 'right') {
+    context.transform(0, 1, -1, 0, width, 0)
+    context.drawImage(image, 0, 0, height, width)
+  } else if (orientation === 'left') {
+    context.transform(0, -1, 1, 0, 0, height)
+    context.drawImage(image, 0, 0, height, width)
+  } else if (orientation === 'right-mirrored') {
+    context.transform(0, -1, -1, 0, width, height)
+    context.drawImage(image, 0, 0, height, width)
+  } else if (orientation === 'left-mirrored') {
+    context.transform(0, 1, 1, 0, 0, 0)
+    context.drawImage(image, 0, 0, height, width)
+  } else {
+    context.drawImage(image, 0, 0, width, height)
   }
+}
 
+function drawOrientedImage(
+  context,
+  image,
+  drawRect,
+  rotateClockwise,
+  exifOrientation = 'up'
+) {
   context.save()
   try {
-    context.translate(drawRect.x + drawRect.width, drawRect.y)
-    context.rotate(Math.PI / 2)
-    context.drawImage(image, 0, 0, drawRect.height, drawRect.width)
+    context.translate(drawRect.x, drawRect.y)
+    if (rotateClockwise) {
+      context.translate(drawRect.width, 0)
+      context.rotate(Math.PI / 2)
+      drawExifNormalizedImage(
+        context,
+        image,
+        drawRect.height,
+        drawRect.width,
+        exifOrientation
+      )
+      return
+    }
+
+    drawExifNormalizedImage(
+      context,
+      image,
+      drawRect.width,
+      drawRect.height,
+      exifOrientation
+    )
   } finally {
     context.restore()
   }
+}
+
+function resolveDrawableExifOrientation(image, options) {
+  const orientation = options.sourceExifOrientation || 'up'
+  const swapsDimensions = (
+    orientation === 'left' ||
+    orientation === 'right' ||
+    orientation === 'left-mirrored' ||
+    orientation === 'right-mirrored'
+  )
+  if (!swapsDimensions) {
+    return 'up'
+  }
+
+  const rawWidth = options.sourceRawWidth
+  const rawHeight = options.sourceRawHeight
+  const normalizedWidth = options.sourceWidth
+  const normalizedHeight = options.sourceHeight
+  if (
+    !rawWidth ||
+    !rawHeight ||
+    !normalizedWidth ||
+    !normalizedHeight ||
+    (rawWidth === normalizedWidth && rawHeight === normalizedHeight)
+  ) {
+    return 'up'
+  }
+
+  const canvasImageIsRaw = (
+    image.width === rawWidth &&
+    image.height === rawHeight
+  )
+  const canvasImageIsNormalized = (
+    image.width === normalizedWidth &&
+    image.height === normalizedHeight
+  )
+  if (canvasImageIsRaw && !canvasImageIsNormalized) {
+    return orientation
+  }
+
+  return 'up'
 }
 
 function drawOrientedFrame(
@@ -270,7 +349,8 @@ function drawComposition(options) {
     frame,
     frameConfig,
     compositionLayout,
-    backgroundColor
+    backgroundColor,
+    drawableExifOrientation
   } = options
   const {
     canvas,
@@ -310,7 +390,8 @@ function drawComposition(options) {
       context,
       screenshot,
       compositionLayout.drawRect,
-      orientation
+      compositionLayout.source.rotatedClockwise,
+      drawableExifOrientation
     )
   } finally {
     context.restore()
@@ -363,12 +444,16 @@ async function composeTransparentPng(options) {
     loadCanvasImage(canvas, frameConfig.asset)
   ])
   const finalLayout = getCompositionLayout({
-    sourceWidth: screenshot.width,
-    sourceHeight: screenshot.height,
+    sourceWidth: options.sourceWidth || screenshot.width,
+    sourceHeight: options.sourceHeight || screenshot.height,
     frameConfig,
     orientation,
     fitMode
   })
+  const drawableExifOrientation = resolveDrawableExifOrientation(
+    screenshot,
+    options
+  )
   let backgroundResult = null
 
   if (options.adaptiveBackgroundColor) {
@@ -393,23 +478,29 @@ async function composeTransparentPng(options) {
     frame,
     frameConfig,
     compositionLayout: finalLayout,
-    backgroundColor: backgroundResult ? backgroundResult.color : null
+    backgroundColor: backgroundResult ? backgroundResult.color : null,
+    drawableExifOrientation
   })
 
   return {
-    width: canvas.width,
-    height: canvas.height,
+    width: finalLayout.exportRect.width,
+    height: finalLayout.exportRect.height,
+    canvasWidth: canvas.width,
+    canvasHeight: canvas.height,
+    exportRect: finalLayout.exportRect,
     orientation: finalLayout.orientation,
     fitMode: finalLayout.fitMode,
     screenRect: finalLayout.screenRect,
     portraitScreenRect: finalLayout.portraitScreenRect,
     obstructionRect: finalLayout.obstructionRect,
+    frameBounds: finalLayout.frameBounds,
     contentRect: finalLayout.contentRect,
     drawRect: finalLayout.drawRect,
     previewDrawRect: finalLayout.previewDrawRect,
     crop: finalLayout.imageLayout.crop,
     remaining: finalLayout.imageLayout.remaining,
     backgroundColor: backgroundResult ? backgroundResult.color : null,
+    drawableExifOrientation,
     isLongScreenshot: finalLayout.isLongScreenshot,
     verticalAlignment: finalLayout.imageLayout.verticalAlignment,
     horizontalAlignment: finalLayout.imageLayout.horizontalAlignment
@@ -421,6 +512,7 @@ module.exports = {
   composeTransparentPng,
   drawOrientedFrame,
   drawOrientedImage,
+  resolveDrawableExifOrientation,
   resolveAdaptiveBackgroundColor,
   sampleAdaptiveBackgroundColor,
   validateCoverLayout

@@ -4,6 +4,12 @@ const FIT_MODE_SAFE = 'safe'
 const ORIENTATION_PORTRAIT = 'portrait'
 const ORIENTATION_LANDSCAPE = 'landscape'
 const LONG_SCREENSHOT_RATIO_MULTIPLIER = 1.35
+const EXIF_SWAP_ORIENTATIONS = [
+  'left',
+  'right',
+  'left-mirrored',
+  'right-mirrored'
+]
 
 function validateLayoutInput(sourceWidth, sourceHeight, targetRect) {
   if (
@@ -23,6 +29,29 @@ function cloneRect(rect) {
     y: rect.y,
     width: rect.width,
     height: rect.height
+  }
+}
+
+function offsetRect(rect, offset) {
+  return {
+    x: rect.x - offset.x,
+    y: rect.y - offset.y,
+    width: rect.width,
+    height: rect.height
+  }
+}
+
+function getNormalizedImageSize(sourceWidth, sourceHeight, exifOrientation) {
+  if (!sourceWidth || !sourceHeight) {
+    throw new Error('invalid-image-size')
+  }
+
+  const swapsDimensions = EXIF_SWAP_ORIENTATIONS.indexOf(exifOrientation) !== -1
+  return {
+    width: swapsDimensions ? sourceHeight : sourceWidth,
+    height: swapsDimensions ? sourceWidth : sourceHeight,
+    exifOrientation: exifOrientation || 'up',
+    swapsDimensions
   }
 }
 
@@ -189,19 +218,38 @@ function getImageLayout(
   return result
 }
 
-function getImagePreviewStyle(layout, targetRect) {
+function getImagePreviewStyle(layout, targetRect, options = {}) {
   if (!layout || !targetRect || !targetRect.width || !targetRect.height) {
     return ''
   }
 
   const toPercent = (value, total) => `${((value / total) * 100).toFixed(4)}%`
+  const rotation = options.rotation || 0
+  let drawX = layout.drawX
+  let drawY = layout.drawY
+  let drawWidth = layout.drawWidth
+  let drawHeight = layout.drawHeight
 
-  return [
-    `left: ${toPercent(layout.drawX - targetRect.x, targetRect.width)}`,
-    `top: ${toPercent(layout.drawY - targetRect.y, targetRect.height)}`,
-    `width: ${toPercent(layout.drawWidth, targetRect.width)}`,
-    `height: ${toPercent(layout.drawHeight, targetRect.height)}`
-  ].join('; ')
+  if (rotation === -90 || rotation === 90) {
+    const rotatedWidth = drawHeight
+    const rotatedHeight = drawWidth
+    drawX += (drawWidth - rotatedWidth) / 2
+    drawY += (drawHeight - rotatedHeight) / 2
+    drawWidth = rotatedWidth
+    drawHeight = rotatedHeight
+  }
+
+  const styles = [
+    `left: ${toPercent(drawX - targetRect.x, targetRect.width)}`,
+    `top: ${toPercent(drawY - targetRect.y, targetRect.height)}`,
+    `width: ${toPercent(drawWidth, targetRect.width)}`,
+    `height: ${toPercent(drawHeight, targetRect.height)}`
+  ]
+  if (rotation) {
+    styles.push(`transform: rotate(${rotation}deg)`)
+    styles.push('transform-origin: center')
+  }
+  return styles.join('; ')
 }
 
 function getCoverPreviewStyle(coverRect, targetRect) {
@@ -270,6 +318,21 @@ function getOrientedScreenRect(screenRect, canvasSize, orientation) {
   return cloneRect(screenRect)
 }
 
+function getFrameBounds(frameConfig, orientation) {
+  const portraitBounds = frameConfig.frameBounds || {
+    x: 0,
+    y: 0,
+    width: frameConfig.canvas.width,
+    height: frameConfig.canvas.height
+  }
+
+  if (orientation === ORIENTATION_LANDSCAPE) {
+    return rotateRectClockwise(portraitBounds, frameConfig.canvas)
+  }
+
+  return cloneRect(portraitBounds)
+}
+
 function getSafeContentRect(
   screenRect,
   obstructionRect,
@@ -330,13 +393,18 @@ function getCompositionLayout(options) {
 
   validateLayoutInput(sourceWidth, sourceHeight, frameConfig.screenRect)
   const portraitCanvas = frameConfig.canvas
-  const canvas = getOrientedCanvasSize(portraitCanvas, orientation)
-  const screenRect = getOrientedScreenRect(
+  const fullCanvas = getOrientedCanvasSize(portraitCanvas, orientation)
+  const frameBounds = getFrameBounds(frameConfig, orientation)
+  const portraitFrameBounds = getFrameBounds(
+    frameConfig,
+    ORIENTATION_PORTRAIT
+  )
+  const fullScreenRect = getOrientedScreenRect(
     frameConfig.screenRect,
     portraitCanvas,
     orientation
   )
-  const obstructionRect = frameConfig.obstructionRect
+  const fullObstructionRect = frameConfig.obstructionRect
     ? getOrientedScreenRect(
       frameConfig.obstructionRect,
       portraitCanvas,
@@ -348,17 +416,22 @@ function getCompositionLayout(options) {
     sourceHeight,
     frameConfig.screenRect
   )
-  const orientedSource = orientation === ORIENTATION_LANDSCAPE
+  const sourceIsLandscape = sourceWidth > sourceHeight
+  const rotateSourceClockwise = (
+    orientation === ORIENTATION_LANDSCAPE &&
+    !sourceIsLandscape
+  )
+  const orientedSource = rotateSourceClockwise
     ? { width: sourceHeight, height: sourceWidth }
     : { width: sourceWidth, height: sourceHeight }
   const contentRect = fitMode === FIT_MODE_SAFE
     ? getSafeContentRect(
-      screenRect,
-      obstructionRect,
+      fullScreenRect,
+      fullObstructionRect,
       frameConfig.safeGap,
       orientation
     )
-    : cloneRect(screenRect)
+    : cloneRect(fullScreenRect)
   const layoutOptions = {
     isLongScreenshot: longScreenshot
   }
@@ -392,9 +465,10 @@ function getCompositionLayout(options) {
     width: imageLayout.drawWidth,
     height: imageLayout.drawHeight
   }
+  const compactDrawRect = offsetRect(orientedDrawRect, frameBounds)
   const previewDrawRect = orientation === ORIENTATION_LANDSCAPE
-    ? rotateRectCounterClockwise(orientedDrawRect, portraitCanvas)
-    : cloneRect(orientedDrawRect)
+    ? rotateRectCounterClockwise(compactDrawRect, portraitFrameBounds)
+    : cloneRect(compactDrawRect)
   const previewImageLayout = Object.assign({}, imageLayout, {
     drawX: previewDrawRect.x,
     drawY: previewDrawRect.y,
@@ -405,24 +479,36 @@ function getCompositionLayout(options) {
   return {
     orientation,
     fitMode,
-    canvas,
+    canvas: fullCanvas,
+    fullCanvas,
     portraitCanvas: {
       width: portraitCanvas.width,
       height: portraitCanvas.height
     },
-    screenRect,
-    portraitScreenRect: cloneRect(frameConfig.screenRect),
-    obstructionRect,
+    frameBounds,
+    exportRect: cloneRect(frameBounds),
+    portraitFrameBounds,
+    screenRect: fullScreenRect,
+    portraitScreenRect: offsetRect(
+      frameConfig.screenRect,
+      portraitFrameBounds
+    ),
+    obstructionRect: fullObstructionRect,
     contentRect,
     source: {
       width: orientedSource.width,
       height: orientedSource.height,
-      rotatedClockwise: orientation === ORIENTATION_LANDSCAPE
+      isLandscape: sourceIsLandscape,
+      rotatedClockwise: rotateSourceClockwise
     },
     imageLayout,
     previewImageLayout,
     drawRect: orientedDrawRect,
     previewDrawRect,
+    previewRotation: (
+      orientation === ORIENTATION_LANDSCAPE &&
+      !rotateSourceClockwise
+    ) ? -90 : 0,
     isLongScreenshot: longScreenshot,
     backgroundSampling: fitMode === FIT_MODE_SAFE ? 'top' : 'edges'
   }
@@ -535,6 +621,8 @@ module.exports = {
   getCoverRect,
   getImageLayout,
   getImagePreviewStyle,
+  getFrameBounds,
+  getNormalizedImageSize,
   getOrientedCanvasSize,
   getOrientedScreenRect,
   getSafeContentRect,

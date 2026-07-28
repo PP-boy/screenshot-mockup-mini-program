@@ -34,7 +34,8 @@
         <image
           class="real-device__frame"
           src="{{currentFrameAsset}}"
-          mode="aspectFit"
+          mode="scaleToFill"
+          style="{{currentFrameStyle}}"
         ></image>
       </view>
 

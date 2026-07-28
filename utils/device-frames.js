@@ -4,6 +4,12 @@ const IPHONE_17_PRO = {
     width: 853,
     height: 1844
   },
+  frameBounds: {
+    x: 71,
+    y: 156,
+    width: 711,
+    height: 1501
+  },
   obstructionRect: {
     x: 333,
     y: 213,
@@ -66,6 +72,7 @@ function getFrameConfig(modelId, colorId) {
     screenBackground: color.screenBackground,
     screenRect: color.screenRect,
     screenRadius: color.screenRadius,
+    frameBounds: IPHONE_17_PRO.frameBounds,
     obstructionRect: IPHONE_17_PRO.obstructionRect,
     safeGap: IPHONE_17_PRO.safeGap
   }
@@ -76,19 +83,52 @@ function getPreviewScreenStyle(frameConfig) {
     return ''
   }
 
-  const { canvas, screenRect, screenRadius } = frameConfig
+  const {
+    frameBounds,
+    screenRect,
+    screenRadius
+  } = frameConfig
+  const bounds = frameBounds || {
+    x: 0,
+    y: 0,
+    width: frameConfig.canvas.width,
+    height: frameConfig.canvas.height
+  }
   const toPercent = (value, total) => `${((value / total) * 100).toFixed(4)}%`
 
   return [
-    `left: ${toPercent(screenRect.x, canvas.width)}`,
-    `top: ${toPercent(screenRect.y, canvas.height)}`,
-    `width: ${toPercent(screenRect.width, canvas.width)}`,
-    `height: ${toPercent(screenRect.height, canvas.height)}`,
+    `left: ${toPercent(screenRect.x - bounds.x, bounds.width)}`,
+    `top: ${toPercent(screenRect.y - bounds.y, bounds.height)}`,
+    `width: ${toPercent(screenRect.width, bounds.width)}`,
+    `height: ${toPercent(screenRect.height, bounds.height)}`,
     `border-radius: ${toPercent(screenRadius, screenRect.width)} / ${toPercent(screenRadius, screenRect.height)}`
+  ].join('; ')
+}
+
+function getPreviewFrameStyle(frameConfig) {
+  if (!frameConfig) {
+    return ''
+  }
+
+  const { canvas } = frameConfig
+  const bounds = frameConfig.frameBounds || {
+    x: 0,
+    y: 0,
+    width: canvas.width,
+    height: canvas.height
+  }
+  const toPercent = (value, total) => `${((value / total) * 100).toFixed(4)}%`
+
+  return [
+    `left: ${toPercent(-bounds.x, bounds.width)}`,
+    `top: ${toPercent(-bounds.y, bounds.height)}`,
+    `width: ${toPercent(canvas.width, bounds.width)}`,
+    `height: ${toPercent(canvas.height, bounds.height)}`
   ].join('; ')
 }
 
 module.exports = {
   getFrameConfig,
+  getPreviewFrameStyle,
   getPreviewScreenStyle
 }
