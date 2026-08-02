@@ -348,6 +348,21 @@
   text-align: center;
 }
 
+.thumb__orientation {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999rpx;
+  background: rgba(28, 28, 30, 0.72);
+  color: #FFFFFF;
+  font-size: 9px;
+  line-height: 18px;
+  text-align: center;
+}
+
 .filmstrip-actions {
   flex: none;
   display: flex;
@@ -613,6 +628,11 @@
   background: #F2EFFF;
   color: #5F50D9;
   font-weight: 600;
+}
+
+.option-pill--secondary {
+  border-color: rgba(122, 108, 240, 0.35);
+  color: #6759DA;
 }
 
 .color-dot {

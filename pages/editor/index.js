@@ -16,6 +16,15 @@ const {
   getImagePreviewStyle,
   getNormalizedImageSize
 } = require('../../utils/image-layout')
+const {
+  applyOrientationToAll,
+  createImageRecord,
+  getImageExportSettings,
+  normalizeImageList,
+  normalizeImageRecord,
+  replaceImageById,
+  updateImageAtIndex
+} = require('../../utils/image-settings')
 
 const DEFAULT_FRAME_CONFIG = getFrameConfig('iphone-17-pro', 'silver')
 
@@ -101,7 +110,8 @@ Page({
   },
 
   refreshImages(preferredIndex = 0) {
-    const images = app.globalData.selectedImages || []
+    const images = normalizeImageList(app.globalData.selectedImages || [])
+    app.globalData.selectedImages = images
     this.setCurrentImageState(images, preferredIndex)
   },
 
@@ -119,10 +129,13 @@ Page({
     }
 
     const currentIndex = Math.min(preferredIndex, images.length - 1)
+    const currentImage = normalizeImageRecord(images[currentIndex])
     this.setData({
       images,
       currentIndex,
-      currentImage: images[currentIndex]
+      currentImage,
+      orientation: currentImage.orientation || 'portrait',
+      fitMode: currentImage.fitMode || FIT_MODE_COVER
     }, () => {
       this.updateCurrentPreview()
     })
@@ -154,29 +167,28 @@ Page({
             }
           }
 
-          resolve(Object.assign({}, image, {
+          resolve(normalizeImageRecord(Object.assign({}, image, {
             width: normalizedSize.width,
             height: normalizedSize.height,
             rawWidth,
             rawHeight,
             exifOrientation,
             imageInfoResolved: true
-          }))
+          })))
         },
-        fail: () => resolve(Object.assign({}, image, {
+        fail: () => resolve(normalizeImageRecord(Object.assign({}, image, {
           exifOrientation: image.exifOrientation || 'up',
           imageInfoResolved: true
-        }))
+        })))
       })
     })
   },
 
   async updateCurrentPreview() {
     const currentImage = this.data.currentImage
+    const currentImageId = currentImage && currentImage.id
     const currentModelId = this.data.currentModel.id
     const activeColorId = this.data.activeColorId
-    const fitMode = this.data.fitMode
-    const orientation = this.data.orientation
     const frameConfig = getFrameConfig(
       currentModelId,
       activeColorId
@@ -193,10 +205,24 @@ Page({
     const image = await this.ensureImageDimensions(currentImage)
     if (
       !this.data.currentImage ||
-      this.data.currentImage.tempFilePath !== image.tempFilePath
+      this.data.currentImage.id !== currentImageId
     ) {
       return
     }
+
+    const images = replaceImageById(this.data.images, image)
+    const currentIndex = images.findIndex((item) => item.id === image.id)
+    const imageSettings = getImageExportSettings(image)
+    const orientation = imageSettings.orientation
+    const fitMode = imageSettings.fitMode
+    app.globalData.selectedImages = images
+    this.setData({
+      images,
+      currentIndex,
+      currentImage: image,
+      orientation,
+      fitMode
+    })
 
     if (!image.width || !image.height) {
       this.setData({
@@ -205,19 +231,6 @@ Page({
         isLongScreenshot: false
       })
       return
-    }
-
-    if (
-      image.width !== currentImage.width ||
-      image.height !== currentImage.height
-    ) {
-      const images = this.data.images.slice()
-      images[this.data.currentIndex] = image
-      app.globalData.selectedImages = images
-      this.setData({
-        images,
-        currentImage: image
-      })
     }
 
     const compositionLayout = getCompositionLayout({
@@ -247,7 +260,7 @@ Page({
 
     if (
       !this.data.currentImage ||
-      this.data.currentImage.tempFilePath !== image.tempFilePath ||
+      this.data.currentImage.id !== image.id ||
       this.data.currentModel.id !== currentModelId ||
       this.data.activeColorId !== activeColorId ||
       this.data.fitMode !== fitMode ||
@@ -815,9 +828,12 @@ Page({
       return
     }
 
+    const currentImage = normalizeImageRecord(this.data.images[index])
     this.setData({
       currentIndex: index,
-      currentImage: this.data.images[index]
+      currentImage,
+      orientation: currentImage.orientation || 'portrait',
+      fitMode: currentImage.fitMode || FIT_MODE_COVER
     }, () => {
       this.updateCurrentPreview()
     })
@@ -845,13 +861,7 @@ Page({
       sourceType: ['album'],
       sizeType: ['original', 'compressed'],
       success: (result) => {
-        const additions = (result.tempFiles || []).slice(0, remaining).map((file) => ({
-          tempFilePath: file.tempFilePath,
-          size: file.size || 0,
-          width: file.width || 0,
-          height: file.height || 0,
-          fileType: file.fileType || 'image'
-        }))
+        const additions = (result.tempFiles || []).slice(0, remaining).map(createImageRecord)
 
         if (!additions.length) {
           return
@@ -984,10 +994,53 @@ Page({
       return
     }
 
+    const images = updateImageAtIndex(
+      this.data.images,
+      this.data.currentIndex,
+      { orientation }
+    )
+    const currentImage = images[this.data.currentIndex]
+    app.globalData.selectedImages = images
     this.setData({
+      images,
+      currentImage,
       orientation
     }, () => {
       this.updateCurrentPreview()
+    })
+  },
+
+  applyCurrentOrientationToAll() {
+    if (!this.data.images.length || this.data.isSaving) {
+      return
+    }
+
+    const orientation = this.data.orientation
+    const orientationName = orientation === 'landscape' ? '横屏' : '竖屏'
+    wx.showModal({
+      title: '应用到全部图片？',
+      content: `将使用当前图片的${orientationName}设置覆盖全部 ${this.data.images.length} 张图片。`,
+      confirmText: '确认覆盖',
+      cancelText: '取消',
+      success: (result) => {
+        if (!result.confirm) {
+          return
+        }
+
+        const images = applyOrientationToAll(this.data.images, orientation)
+        const currentImage = images[this.data.currentIndex]
+        app.globalData.selectedImages = images
+        this.setData({
+          images,
+          currentImage
+        }, () => {
+          this.updateCurrentPreview()
+          wx.showToast({
+            title: `已全部设为${orientationName}`,
+            icon: 'none'
+          })
+        })
+      }
     })
   },
 
@@ -1001,7 +1054,16 @@ Page({
       return
     }
 
+    const images = updateImageAtIndex(
+      this.data.images,
+      this.data.currentIndex,
+      { fitMode }
+    )
+    const currentImage = images[this.data.currentIndex]
+    app.globalData.selectedImages = images
     this.setData({
+      images,
+      currentImage,
       fitMode
     }, () => {
       this.updateCurrentPreview()

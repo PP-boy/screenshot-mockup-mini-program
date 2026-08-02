@@ -54,13 +54,14 @@
         <view class="filmstrip__inner">
           <view
             wx:for="{{images}}"
-            wx:key="tempFilePath"
+            wx:key="id"
             class="thumb {{index === currentIndex ? 'thumb--active' : ''}}"
             data-index="{{index}}"
             bindtap="switchImage"
           >
             <image class="thumb__image" src="{{item.tempFilePath}}" mode="aspectFit"></image>
             <view wx:if="{{index === currentIndex}}" class="thumb__index">{{index + 1}}</view>
+            <view class="thumb__orientation">{{item.orientation === 'landscape' ? '横' : '竖'}}</view>
           </view>
         </view>
       </scroll-view>
@@ -166,6 +167,11 @@
               data-orientation="landscape"
               bindtap="switchOrientation"
             >横屏</button>
+            <button
+              wx:if="{{images.length > 1}}"
+              class="option-pill option-pill--secondary"
+              bindtap="applyCurrentOrientationToAll"
+            >应用到全部</button>
           </view>
 
           <view wx:else class="option-row">
@@ -183,7 +189,7 @@
               class="option-pill {{fitMode === 'safe' ? 'option-pill--active' : ''}}"
               data-mode="safe"
               bindtap="switchFitMode"
-            >避开灵动岛</button>
+            >避开顶部开孔</button>
           </view>
         </view>
       </view>

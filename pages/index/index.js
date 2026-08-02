@@ -1,4 +1,5 @@
 const app = getApp()
+const { createImageRecord } = require('../../utils/image-settings')
 
 Page({
   data: {
@@ -31,13 +32,7 @@ Page({
       sourceType: ['album'],
       sizeType: ['original', 'compressed'],
       success: (result) => {
-        const images = (result.tempFiles || []).slice(0, 9).map((file) => ({
-          tempFilePath: file.tempFilePath,
-          size: file.size || 0,
-          width: file.width || 0,
-          height: file.height || 0,
-          fileType: file.fileType || 'image'
-        }))
+        const images = (result.tempFiles || []).slice(0, 9).map(createImageRecord)
 
         if (!images.length) {
           return
