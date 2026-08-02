@@ -1,5 +1,7 @@
 const app = getApp()
 const {
+  getAvailableModels,
+  getDefaultColorByModel,
   getFrameConfig,
   getPreviewFrameStyle,
   getPreviewScreenStyle
@@ -26,37 +28,14 @@ const {
   updateImageAtIndex
 } = require('../../utils/image-settings')
 
-const DEFAULT_FRAME_CONFIG = getFrameConfig('iphone-17-pro', 'silver')
-
-const MODELS = [
-  {
-    id: 'iphone-17-pro',
-    name: 'iPhone 17 Pro',
-    shortName: 'iPhone 17 Pro',
-    category: 'iPhone',
-    recommended: true,
-    colors: [
-      {
-        id: 'silver',
-        name: '银色',
-        value: '#D9D9D5',
-        asset: '/assets/device-frames/v1.0/transparent/iphone-17-pro-silver.png'
-      },
-      {
-        id: 'blue',
-        name: '深蓝',
-        value: '#183B68',
-        asset: '/assets/device-frames/v1.0/transparent/iphone-17-pro-blue.png'
-      },
-      {
-        id: 'orange',
-        name: '宇宙橙',
-        value: '#D97828',
-        asset: '/assets/device-frames/v1.0/transparent/iphone-17-pro-orange.png'
-      }
-    ]
-  }
-]
+const MODELS = getAvailableModels()
+const DEFAULT_MODEL = MODELS[0]
+const DEFAULT_COLOR_BY_MODEL = getDefaultColorByModel()
+const DEFAULT_COLOR_ID = DEFAULT_COLOR_BY_MODEL[DEFAULT_MODEL.id]
+const DEFAULT_COLOR = DEFAULT_MODEL.colors.find((color) => (
+  color.id === DEFAULT_COLOR_ID
+)) || DEFAULT_MODEL.colors[0]
+const DEFAULT_FRAME_CONFIG = getFrameConfig(DEFAULT_MODEL.id, DEFAULT_COLOR.id)
 
 Page({
   data: {
@@ -65,15 +44,16 @@ Page({
     currentIndex: 0,
     currentImage: null,
     models: MODELS,
-    currentModel: MODELS[0],
+    currentModel: DEFAULT_MODEL,
     currentModelIndex: 0,
-    colorOptions: MODELS[0].colors,
-    activeColorId: 'silver',
+    colorOptions: DEFAULT_MODEL.colors,
+    activeColorId: DEFAULT_COLOR.id,
+    selectedColorByModel: DEFAULT_COLOR_BY_MODEL,
     orientation: 'portrait',
     fitMode: 'cover',
     activeTool: 'model',
     showRealFrame: true,
-    currentFrameAsset: MODELS[0].colors[0].asset,
+    currentFrameAsset: DEFAULT_COLOR.asset,
     currentFrameStyle: getPreviewFrameStyle(DEFAULT_FRAME_CONFIG),
     currentScreenStyle: getPreviewScreenStyle(DEFAULT_FRAME_CONFIG),
     currentPreviewImageStyle: '',
@@ -959,15 +939,24 @@ Page({
       return
     }
 
-    const activeColorId = currentModel.colors[0].id
-    const currentFrameAsset = currentModel.colors[0].asset || ''
+    const preferredColorId = this.data.selectedColorByModel[currentModel.id] ||
+      currentModel.defaultColorId
+    const activeColor = currentModel.colors.find((color) => (
+      color.id === preferredColorId
+    )) || currentModel.colors[0]
+    const activeColorId = activeColor.id
+    const currentFrameAsset = activeColor.asset || ''
     const frameConfig = getFrameConfig(currentModel.id, activeColorId)
+    const selectedColorByModel = Object.assign({}, this.data.selectedColorByModel, {
+      [currentModel.id]: activeColorId
+    })
     this.setData({
       currentModel,
       currentModelIndex: index,
       colorOptions: currentModel.colors,
       activeColorId,
-      showRealFrame: currentModel.id === 'iphone-17-pro' && Boolean(currentFrameAsset),
+      selectedColorByModel,
+      showRealFrame: Boolean(frameConfig && currentFrameAsset),
       currentFrameAsset,
       currentFrameStyle: getPreviewFrameStyle(frameConfig),
       currentScreenStyle: getPreviewScreenStyle(frameConfig)
@@ -985,11 +974,18 @@ Page({
         break
       }
     }
+    if (!activeColor) {
+      return
+    }
     const currentFrameAsset = activeColor && activeColor.asset ? activeColor.asset : ''
     const frameConfig = getFrameConfig(this.data.currentModel.id, activeColorId)
+    const selectedColorByModel = Object.assign({}, this.data.selectedColorByModel, {
+      [this.data.currentModel.id]: activeColorId
+    })
     this.setData({
       activeColorId,
-      showRealFrame: this.data.currentModel.id === 'iphone-17-pro' && Boolean(currentFrameAsset),
+      selectedColorByModel,
+      showRealFrame: Boolean(frameConfig && currentFrameAsset),
       currentFrameAsset,
       currentFrameStyle: getPreviewFrameStyle(frameConfig),
       currentScreenStyle: getPreviewScreenStyle(frameConfig)
