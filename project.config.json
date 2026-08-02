@@ -6,6 +6,10 @@
       {
         "type": "folder",
         "value": "_delivery_v1.2"
+      },
+      {
+        "type": "folder",
+        "value": "tests"
       }
     ],
     "include": []
