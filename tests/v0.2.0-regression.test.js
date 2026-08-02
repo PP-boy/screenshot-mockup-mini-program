@@ -201,6 +201,8 @@ function testProjectIntegration() {
   check(!saveFunction.includes('const orientation = this.data.orientation'))
   check(!saveFunction.includes('const fitMode = this.data.fitMode'))
   check(editorSource.includes('prepareLandscapeExportCanvas'))
+  check(editorSource.includes('resolvePendingImageSettings(images, currentImage.id)'))
+  check(editorSource.includes('mergeResolvedImageRecord(latestImage, resolvedImage)'))
 
   const guideMarkup = readProjectFile('pages/guide/index.wxml')
   equal((guideMarkup.match(/open-type="contact"/g) || []).length, 1)

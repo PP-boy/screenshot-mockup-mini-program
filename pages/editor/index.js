@@ -119,6 +119,55 @@ Page({
       fitMode: currentImage.fitMode || FIT_MODE_COVER
     }, () => {
       this.updateCurrentPreview()
+      this.resolvePendingImageSettings(images, currentImage.id)
+    })
+  },
+
+  async resolvePendingImageSettings(images, excludedImageId) {
+    const pendingImages = images.filter((image) => (
+      image &&
+      image.id !== excludedImageId &&
+      (!image.imageInfoResolved || !image.width || !image.height)
+    ))
+    if (!pendingImages.length) {
+      return
+    }
+
+    const resolvedImages = await Promise.all(
+      pendingImages.map((image) => this.ensureImageDimensions(image))
+    )
+    let nextImages = this.data.images
+    resolvedImages.forEach((resolvedImage) => {
+      const latestImage = nextImages.find((image) => (
+        image && image.id === resolvedImage.id
+      ))
+      if (!latestImage) {
+        return
+      }
+
+      const mergedImage = mergeResolvedImageRecord(latestImage, resolvedImage)
+      nextImages = replaceImageById(nextImages, mergedImage)
+    })
+
+    const currentImage = nextImages[this.data.currentIndex]
+    if (!currentImage) {
+      return
+    }
+
+    const currentSettings = getImageExportSettings(currentImage)
+    const currentWasResolved = resolvedImages.some((image) => (
+      image.id === currentImage.id
+    ))
+    app.globalData.selectedImages = nextImages
+    this.setData({
+      images: nextImages,
+      currentImage,
+      orientation: currentSettings.orientation,
+      fitMode: currentSettings.fitMode
+    }, () => {
+      if (currentWasResolved) {
+        this.updateCurrentPreview()
+      }
     })
   },
 
