@@ -414,8 +414,6 @@ Page({
       }
 
       const imageCount = images.length
-      const orientation = this.data.orientation
-      const fitMode = this.data.fitMode
       const adaptiveBackgroundCache = this.adaptiveBackgroundCache || {}
 
       try {
@@ -453,6 +451,18 @@ Page({
 
         try {
           const image = await this.ensureImageDimensions(images[index])
+          const imageSettings = getImageExportSettings(image)
+          const orientation = imageSettings.orientation
+          const fitMode = imageSettings.fitMode
+          images[index] = image
+
+          const allImages = replaceImageById(this.data.images, image)
+          app.globalData.selectedImages = allImages
+          this.setData({
+            images: allImages,
+            currentImage: allImages[this.data.currentIndex]
+          })
+
           const compositionResult = await composeTransparentPng({
             canvas,
             screenshotPath: image.tempFilePath,
