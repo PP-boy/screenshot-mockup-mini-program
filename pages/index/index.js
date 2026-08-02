@@ -4,8 +4,7 @@ const { createImageRecord } = require('../../utils/image-settings')
 Page({
   data: {
     statusBarHeight: 20,
-    isChoosing: false,
-    isGuideVisible: false
+    isChoosing: false
   },
 
   onLoad() {
@@ -63,18 +62,8 @@ Page({
   },
 
   showGuide() {
-    if (this.data.isGuideVisible) {
-      return
-    }
-
-    this.setData({ isGuideVisible: true })
-  },
-
-  hideGuide() {
-    this.setData({ isGuideVisible: false })
-  },
-
-  keepGuideOpen() {
-    // Consume overlay taps and touch moves so the home page stays inactive.
+    wx.navigateTo({
+      url: '/pages/guide/index'
+    })
   }
 })

@@ -1,0 +1,79 @@
+<scroll-view class="guide-page" scroll-y enhanced show-scrollbar="{{false}}">
+  <view class="guide-content">
+    <view class="guide-hero">
+      <text class="guide-hero__title">三步完成截图出片</text>
+      <text class="guide-hero__subtitle">选择图片 → 调整样机 → 保存图片</text>
+    </view>
+
+    <view class="guide-section">
+      <text class="guide-section__title">操作步骤</text>
+      <view class="step-list">
+        <view class="step-item">
+          <text class="step-item__number">1</text>
+          <view class="step-item__body">
+            <text class="step-item__title">选择图片</text>
+            <text class="step-item__text">一次可从相册选择 1～9 张图片。</text>
+          </view>
+        </view>
+        <view class="step-item">
+          <text class="step-item__number">2</text>
+          <view class="step-item__body">
+            <text class="step-item__title">调整样机</text>
+            <text class="step-item__text">点击缩略图切换当前图片，再为每张图片选择横屏或竖屏、适配方式、机型和颜色。</text>
+          </view>
+        </view>
+        <view class="step-item">
+          <text class="step-item__number">3</text>
+          <view class="step-item__body">
+            <text class="step-item__title">保存图片</text>
+            <text class="step-item__text">多图状态下可选择保存当前图片或保存全部图片。</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view class="guide-section">
+      <text class="guide-section__title">功能说明</text>
+      <text class="guide-paragraph">每张图片都会保留自己的横竖方向和适配方式。需要统一方向时，可在“方向”工具中点击“应用到全部”，确认后覆盖全部图片的方向设置。</text>
+      <text class="guide-paragraph">图片比例与手机屏幕不一致时，可以选择“铺满裁切”“完整留白”或“避开顶部开孔”。</text>
+    </view>
+
+    <view class="guide-section">
+      <text class="guide-section__title">常见问题</text>
+      <view class="faq-item">
+        <text class="faq-item__question">为什么图片显示不完整？</text>
+        <text class="faq-item__answer">“铺满裁切”会裁掉部分边缘。需要保留完整图片时，请选择“完整留白”。</text>
+      </view>
+      <view class="faq-item">
+        <text class="faq-item__question">如何避开灵动岛或刘海？</text>
+        <text class="faq-item__answer">在“适配”工具中选择“避开顶部开孔”。</text>
+      </view>
+      <view class="faq-item">
+        <text class="faq-item__question">保存时只想保存一张怎么办？</text>
+        <text class="faq-item__answer">选择多张图片后点击保存，系统会让你选择保存当前图片或保存全部图片。</text>
+      </view>
+      <view class="faq-item">
+        <text class="faq-item__question">首次拒绝相册权限后怎么办？</text>
+        <text class="faq-item__answer">再次点击保存，选择“前往设置”，开启“添加到相册”权限后重新保存。</text>
+      </view>
+    </view>
+
+    <view class="guide-section feedback-section">
+      <text class="guide-section__title">帮助与反馈</text>
+      <text class="guide-paragraph">遇到使用问题、缺少想要的机型，或有新的功能建议，都可以告诉我。</text>
+      <button class="feedback-button" open-type="contact">问题反馈</button>
+      <text class="feedback-hint">客服不在线时可以先留言。</text>
+    </view>
+
+    <view class="guide-section privacy-section">
+      <text class="guide-section__title">隐私处理说明</text>
+      <text class="guide-paragraph">图片仅在本机完成预览和合成，不会由本小程序上传。生成过程中可能在小程序本地目录创建临时 PNG，保存时需要相册权限。</text>
+      <text class="guide-paragraph">问题反馈不会自动附带你的原图或本地文件路径。</text>
+    </view>
+
+    <view class="guide-footer">
+      <text>当前版本 V0.2.0</text>
+      <text>机型名称仅用于说明适配外观，机壳素材并非 Apple 官方素材。</text>
+    </view>
+  </view>
+</scroll-view>

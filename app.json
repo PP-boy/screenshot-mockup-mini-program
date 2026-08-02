@@ -1,7 +1,8 @@
 {
   "pages": [
     "pages/index/index",
-    "pages/editor/index"
+    "pages/editor/index",
+    "pages/guide/index"
   ],
   "window": {
     "navigationBarTextStyle": "black",

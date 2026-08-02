@@ -1,0 +1,161 @@
+.guide-page {
+  height: 100%;
+  background: #F5F5F3;
+}
+
+.guide-content {
+  padding: 28rpx 28rpx calc(40rpx + env(safe-area-inset-bottom));
+}
+
+.guide-hero,
+.guide-section {
+  border: 1rpx solid #E4E4E1;
+  border-radius: 24rpx;
+  background: rgba(255, 255, 255, 0.92);
+}
+
+.guide-hero {
+  padding: 36rpx 30rpx;
+  background: linear-gradient(135deg, #F7F5FF, #FFFFFF);
+}
+
+.guide-hero__title,
+.guide-hero__subtitle,
+.guide-section__title,
+.guide-paragraph,
+.step-item__title,
+.step-item__text,
+.faq-item__question,
+.faq-item__answer,
+.feedback-hint,
+.guide-footer text {
+  display: block;
+}
+
+.guide-hero__title {
+  color: #1C1C1E;
+  font-size: 40rpx;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.guide-hero__subtitle {
+  margin-top: 14rpx;
+  color: #6D5FEA;
+  font-size: 26rpx;
+  line-height: 1.5;
+}
+
+.guide-section {
+  margin-top: 20rpx;
+  padding: 30rpx;
+}
+
+.guide-section__title {
+  margin-bottom: 22rpx;
+  color: #1C1C1E;
+  font-size: 32rpx;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.guide-paragraph {
+  color: #5F5F66;
+  font-size: 28rpx;
+  line-height: 1.72;
+}
+
+.guide-paragraph + .guide-paragraph {
+  margin-top: 16rpx;
+}
+
+.step-item {
+  display: flex;
+  align-items: flex-start;
+}
+
+.step-item + .step-item {
+  margin-top: 24rpx;
+}
+
+.step-item__number {
+  flex: none;
+  width: 46rpx;
+  height: 46rpx;
+  margin-right: 18rpx;
+  border-radius: 50%;
+  background: #7567F2;
+  color: #FFFFFF;
+  font-size: 24rpx;
+  font-weight: 650;
+  line-height: 46rpx;
+  text-align: center;
+}
+
+.step-item__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.step-item__title,
+.faq-item__question {
+  color: #2C2C30;
+  font-size: 28rpx;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.step-item__text,
+.faq-item__answer {
+  margin-top: 6rpx;
+  color: #66666D;
+  font-size: 26rpx;
+  line-height: 1.65;
+}
+
+.faq-item + .faq-item {
+  margin-top: 26rpx;
+  padding-top: 24rpx;
+  border-top: 1rpx solid #ECECE9;
+}
+
+.feedback-section {
+  border-color: rgba(122, 108, 240, 0.25);
+  background: #F8F6FF;
+}
+
+.feedback-button {
+  width: 100%;
+  height: 92rpx;
+  margin: 26rpx 0 0;
+  border-radius: 24rpx;
+  background: linear-gradient(110deg, #6D61EE, #9178F4);
+  color: #FFFFFF;
+  font-size: 30rpx;
+  font-weight: 600;
+  line-height: 92rpx;
+}
+
+.feedback-hint {
+  margin-top: 14rpx;
+  color: #77777E;
+  font-size: 24rpx;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.privacy-section {
+  background: rgba(250, 250, 249, 0.94);
+}
+
+.guide-footer {
+  padding: 30rpx 16rpx 0;
+  color: #8A8A90;
+  font-size: 22rpx;
+  line-height: 1.65;
+  text-align: center;
+}
+
+.guide-footer text + text {
+  margin-top: 8rpx;
+}
