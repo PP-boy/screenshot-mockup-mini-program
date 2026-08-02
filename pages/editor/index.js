@@ -89,6 +89,7 @@ Page({
 
   onUnload() {
     this.exportCanvas = null
+    this.landscapeExportCanvas = null
     this.previewSampleCanvas = null
     this.adaptiveBackgroundCache = null
   },
@@ -647,16 +648,75 @@ Page({
     })
   },
 
-  exportCanvasToPng(canvas, exportRect, exportIndex = 0) {
+  prepareLandscapeExportCanvas(sourceCanvas, exportRect) {
+    if (!this.landscapeExportCanvas) {
+      this.landscapeExportCanvas = wx.createOffscreenCanvas({
+        type: '2d',
+        width: exportRect.width,
+        height: exportRect.height
+      })
+    }
+
+    const exportCanvas = this.landscapeExportCanvas
+    if (!exportCanvas) {
+      throw new Error('canvas-not-ready')
+    }
+    if (exportCanvas.width !== exportRect.width) {
+      exportCanvas.width = exportRect.width
+    }
+    if (exportCanvas.height !== exportRect.height) {
+      exportCanvas.height = exportRect.height
+    }
+
+    const context = exportCanvas.getContext('2d')
+    if (typeof context.setTransform === 'function') {
+      context.setTransform(1, 0, 0, 1, 0, 0)
+    }
+    context.globalAlpha = 1
+    context.globalCompositeOperation = 'source-over'
+    context.clearRect(0, 0, exportRect.width, exportRect.height)
+    context.drawImage(
+      sourceCanvas,
+      exportRect.x,
+      exportRect.y,
+      exportRect.width,
+      exportRect.height,
+      0,
+      0,
+      exportRect.width,
+      exportRect.height
+    )
+
+    return exportCanvas
+  },
+
+  async exportCanvasToPng(canvas, exportRect, exportIndex = 0) {
+    const isLandscapeExport = exportRect.width > exportRect.height
+    const targetCanvas = isLandscapeExport
+      ? this.prepareLandscapeExportCanvas(canvas, exportRect)
+      : canvas
+    const targetRect = isLandscapeExport
+      ? {
+        x: 0,
+        y: 0,
+        width: exportRect.width,
+        height: exportRect.height
+      }
+      : exportRect
+
+    if (isLandscapeExport) {
+      await this.waitForCanvasFlush()
+    }
+
     return new Promise((resolve, reject) => {
       wx.canvasToTempFilePath({
-        canvas,
-        x: exportRect.x,
-        y: exportRect.y,
-        width: exportRect.width,
-        height: exportRect.height,
-        destWidth: exportRect.width,
-        destHeight: exportRect.height,
+        canvas: targetCanvas,
+        x: targetRect.x,
+        y: targetRect.y,
+        width: targetRect.width,
+        height: targetRect.height,
+        destWidth: targetRect.width,
+        destHeight: targetRect.height,
         fileType: 'png',
         quality: 1,
         success: (result) => {
@@ -669,8 +729,8 @@ Page({
         },
         fail: () => {
           this.writeOffscreenCanvasPng(
-            canvas,
-            exportRect,
+            targetCanvas,
+            targetRect,
             exportIndex
           ).then(resolve).catch(reject)
         }
