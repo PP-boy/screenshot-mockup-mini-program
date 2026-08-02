@@ -94,6 +94,27 @@ function testPerImageSettings() {
   const replaced = imageSettings.replaceImageById(applyAllResult, replacement)
   deepEqual(replaced.map((image) => image.id), applyAllResult.map((image) => image.id))
   equal(replaced[1].rawWidth, 3024)
+
+  const latestManualSettings = Object.assign({}, firstImport, {
+    orientation: 'portrait',
+    fitMode: 'safe'
+  })
+  const delayedResolution = Object.assign({}, firstImport, {
+    width: 200,
+    height: 100,
+    rawWidth: 200,
+    rawHeight: 100,
+    orientation: 'landscape',
+    fitMode: 'cover',
+    imageInfoResolved: true
+  })
+  const mergedResolution = imageSettings.mergeResolvedImageRecord(
+    latestManualSettings,
+    delayedResolution
+  )
+  equal(mergedResolution.orientation, 'portrait', 'Latest manual direction wins')
+  equal(mergedResolution.fitMode, 'safe', 'Latest manual fit mode wins')
+  equal(mergedResolution.rawWidth, 200, 'Resolved metadata is retained')
 }
 
 function testDeviceConfiguration() {

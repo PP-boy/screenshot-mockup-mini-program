@@ -22,6 +22,7 @@ const {
   applyOrientationToAll,
   createImageRecord,
   getImageExportSettings,
+  mergeResolvedImageRecord,
   normalizeImageList,
   normalizeImageRecord,
   replaceImageById,
@@ -182,7 +183,7 @@ Page({
       return
     }
 
-    const image = await this.ensureImageDimensions(currentImage)
+    const resolvedImage = await this.ensureImageDimensions(currentImage)
     if (
       !this.data.currentImage ||
       this.data.currentImage.id !== currentImageId
@@ -190,6 +191,10 @@ Page({
       return
     }
 
+    const image = mergeResolvedImageRecord(
+      this.data.currentImage,
+      resolvedImage
+    )
     const images = replaceImageById(this.data.images, image)
     const currentIndex = images.findIndex((item) => item.id === image.id)
     const imageSettings = getImageExportSettings(image)

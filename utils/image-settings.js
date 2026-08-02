@@ -94,6 +94,22 @@ function replaceImageById(images, image) {
   return nextImages
 }
 
+function mergeResolvedImageRecord(latestImage, resolvedImage) {
+  if (!latestImage || !resolvedImage || latestImage.id !== resolvedImage.id) {
+    return normalizeImageRecord(resolvedImage || latestImage || {})
+  }
+
+  return normalizeImageRecord(Object.assign({}, latestImage, resolvedImage, {
+    id: latestImage.id,
+    orientation: isValidOrientation(latestImage.orientation)
+      ? latestImage.orientation
+      : resolvedImage.orientation,
+    fitMode: isValidFitMode(latestImage.fitMode)
+      ? latestImage.fitMode
+      : resolvedImage.fitMode
+  }))
+}
+
 function applyOrientationToAll(images, orientation) {
   if (!isValidOrientation(orientation)) {
     return Array.isArray(images) ? images.slice() : []
@@ -125,6 +141,7 @@ module.exports = {
   getImageExportSettings,
   isValidFitMode,
   isValidOrientation,
+  mergeResolvedImageRecord,
   normalizeImageList,
   normalizeImageRecord,
   replaceImageById,
