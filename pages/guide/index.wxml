@@ -19,7 +19,7 @@
           <text class="step-item__number">2</text>
           <view class="step-item__body">
             <text class="step-item__title">调整样机</text>
-            <text class="step-item__text">点击缩略图切换当前图片，再为每张图片选择横屏或竖屏、适配方式、机型和颜色。</text>
+            <text class="step-item__text">点击缩略图切换当前图片，再分别设置每张图片的横竖方向和适配方式；机型与颜色会统一应用于本次保存。</text>
           </view>
         </view>
         <view class="step-item">
