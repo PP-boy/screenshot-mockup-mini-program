@@ -1,12 +1,11 @@
 <view class="home-page">
   <view class="custom-nav" style="padding-top: {{statusBarHeight}}px;">
-    <view class="custom-nav__title">截图套壳</view>
+    <view class="custom-nav__title">艾酱截图出片</view>
   </view>
 
   <view class="home-main">
     <view class="hero">
       <text class="hero__title">让截图，更像一张作品</text>
-      <text class="hero__subtitle">iPhone 17 Pro 透明样机工具</text>
     </view>
 
     <button

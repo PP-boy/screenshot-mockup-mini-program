@@ -29,7 +29,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 28rpx 40rpx 0;
+  padding: 20rpx 40rpx 0;
   overflow: hidden;
 }
 
@@ -37,8 +37,7 @@
   text-align: center;
 }
 
-.hero__title,
-.hero__subtitle {
+.hero__title {
   display: block;
 }
 
@@ -49,20 +48,13 @@
   letter-spacing: -2rpx;
 }
 
-.hero__subtitle {
-  margin-top: 14rpx;
-  color: #66666C;
-  font-size: 27rpx;
-  line-height: 1.5;
-}
-
 .showcase {
   position: relative;
   flex: 1;
   min-height: 0;
   width: 100%;
   height: auto;
-  margin: 4rpx auto 0;
+  margin: 0 auto;
   padding: 0;
   display: flex;
   align-items: flex-start;
@@ -211,16 +203,11 @@
 
 @media (max-height: 700px) {
   .home-main {
-    padding-top: 18rpx;
+    padding-top: 12rpx;
   }
 
   .hero__title {
     font-size: 50rpx;
-  }
-
-  .hero__subtitle {
-    margin-top: 8rpx;
-    font-size: 24rpx;
   }
 
   .showcase__device {

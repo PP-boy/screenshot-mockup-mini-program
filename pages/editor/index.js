@@ -28,6 +28,10 @@ const {
   replaceImageById,
   updateImageAtIndex
 } = require('../../utils/image-settings')
+const {
+  enablePageShare,
+  getEditorShareAppMessage
+} = require('../../utils/share')
 
 const MODELS = getAvailableModels()
 const DEFAULT_MODEL = MODELS[0]
@@ -65,6 +69,8 @@ Page({
   },
 
   onLoad() {
+    enablePageShare()
+
     try {
       const windowInfo = wx.getWindowInfo()
       this.setData({
@@ -88,6 +94,10 @@ Page({
     if (this.data.images.length) {
       this.refreshImages(this.data.currentIndex)
     }
+  },
+
+  onShareAppMessage() {
+    return getEditorShareAppMessage()
   },
 
   refreshImages(preferredIndex = 0) {

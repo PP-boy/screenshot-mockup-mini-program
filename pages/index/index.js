@@ -8,6 +8,16 @@ Page({
   },
 
   onLoad() {
+    wx.showShareMenu({
+      menus: ['shareAppMessage', 'shareTimeline'],
+      success(res) {
+        console.log('[share] showShareMenu success', res)
+      },
+      fail(err) {
+        console.error('[share] showShareMenu fail', err)
+      }
+    })
+
     try {
       const windowInfo = wx.getWindowInfo()
       this.setData({
@@ -65,5 +75,19 @@ Page({
     wx.navigateTo({
       url: '/pages/guide/index'
     })
+  },
+
+  onShareAppMessage() {
+    return {
+      title: '给截图加个手机壳，几秒生成样机图',
+      path: '/pages/index/index'
+    }
+  },
+
+  onShareTimeline() {
+    return {
+      title: '给截图加个手机壳，几秒生成样机图',
+      query: ''
+    }
   }
 })

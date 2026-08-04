@@ -5,6 +5,7 @@ const path = require('path')
 const imageSettings = require('../utils/image-settings')
 const deviceFrames = require('../utils/device-frames')
 const imageLayout = require('../utils/image-layout')
+const share = require('../utils/share')
 
 const projectRoot = path.resolve(__dirname, '..')
 let assertionCount = 0
@@ -239,8 +240,65 @@ function testProjectIntegration() {
   )), 'Tests directory must be excluded from the mini program package')
 }
 
+function testSharingConfiguration() {
+  const expectedTitle = '给截图加个手机壳，几秒生成样机图'
+  const appMessage = share.getHomeShareAppMessage()
+  const editorMessage = share.getEditorShareAppMessage()
+  const timelineMessage = share.getHomeShareTimeline()
+
+  equal(appMessage.title, expectedTitle)
+  equal(appMessage.path, '/pages/index/index')
+  check(!Object.prototype.hasOwnProperty.call(appMessage, 'imageUrl'))
+  check(!Object.prototype.hasOwnProperty.call(appMessage, 'query'))
+  equal(editorMessage.title, expectedTitle)
+  equal(editorMessage.path, '/pages/index/index')
+  equal(editorMessage.imageUrl, '/assets/device-frames/v1.0/transparent/iphone-17-pro-silver.png')
+  check(!Object.prototype.hasOwnProperty.call(editorMessage, 'query'))
+  equal(timelineMessage.title, expectedTitle)
+  equal(timelineMessage.query, '')
+  check(!Object.prototype.hasOwnProperty.call(timelineMessage, 'imageUrl'))
+
+  const previousWx = global.wx
+  const shareMenuCalls = []
+  global.wx = {
+    showShareMenu(options) {
+      shareMenuCalls.push(options)
+    }
+  }
+  share.enablePageShare(true)
+  share.enablePageShare(false)
+  equal(JSON.stringify(shareMenuCalls), JSON.stringify([
+    { menus: ['shareAppMessage', 'shareTimeline'] },
+    { menus: ['shareAppMessage'] }
+  ]))
+  if (previousWx === undefined) {
+    delete global.wx
+  } else {
+    global.wx = previousWx
+  }
+
+  const indexSource = readProjectFile('pages/index/index.js')
+  const editorSource = readProjectFile('pages/editor/index.js')
+  const guideSource = readProjectFile('pages/guide/index.js')
+  check(indexSource.includes("wx.showShareMenu({"))
+  check(indexSource.includes("menus: ['shareAppMessage', 'shareTimeline']"))
+  check(indexSource.includes("console.log('[share] showShareMenu success'"))
+  check(indexSource.includes("console.error('[share] showShareMenu fail'"))
+  check(indexSource.includes('onShareAppMessage()'))
+  check(indexSource.includes('onShareTimeline()'))
+  check(indexSource.includes("title: '给截图加个手机壳，几秒生成样机图'"))
+  check(indexSource.includes("path: '/pages/index/index'"))
+  check(indexSource.includes("query: ''"))
+  check(editorSource.includes('enablePageShare()'))
+  check(editorSource.includes('onShareAppMessage()'))
+  check(!editorSource.includes('onShareTimeline()'))
+  check(guideSource.includes('enablePageShare()'))
+  check(guideSource.includes('onShareAppMessage()'))
+}
+
 testPerImageSettings()
 testDeviceConfiguration()
 testProjectIntegration()
+testSharingConfiguration()
 
 console.log(`V0.2.0 phase-one regression: PASS (${assertionCount} assertions)`)

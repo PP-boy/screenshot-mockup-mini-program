@@ -4,12 +4,16 @@
   "packOptions": {
     "ignore": [
       {
-        "type": "folder",
-        "value": "_delivery_v1.2"
+        "value": "_delivery_v1.2",
+        "type": "folder"
       },
       {
-        "type": "folder",
-        "value": "tests"
+        "value": "tests",
+        "type": "folder"
+      },
+      {
+        "value": "_review",
+        "type": "folder"
       }
     ],
     "include": []
