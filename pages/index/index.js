@@ -1,5 +1,9 @@
 const app = getApp()
 const { createImageRecord } = require('../../utils/image-settings')
+const {
+  getHomeShareAppMessage,
+  getHomeShareTimeline
+} = require('../../utils/share')
 
 Page({
   data: {
@@ -78,16 +82,10 @@ Page({
   },
 
   onShareAppMessage() {
-    return {
-      title: '给截图加个手机壳，让每张截图更出片',
-      path: '/pages/index/index'
-    }
+    return getHomeShareAppMessage()
   },
 
   onShareTimeline() {
-    return {
-      title: '给截图加个手机壳，让每张截图更出片',
-      query: ''
-    }
+    return getHomeShareTimeline()
   }
 })

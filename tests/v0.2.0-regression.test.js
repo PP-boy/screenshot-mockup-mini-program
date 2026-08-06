@@ -508,7 +508,7 @@ function testSaveSuccessModal() {
 }
 
 function testSharingConfiguration() {
-  const expectedTitle = '给截图加个手机壳，让每张截图更出片'
+  const expectedTitle = '给截图加个壳，张张都出片'
   const appMessage = share.getHomeShareAppMessage()
   const editorMessage = share.getEditorShareAppMessage()
   const timelineMessage = share.getHomeShareTimeline()
@@ -553,9 +553,9 @@ function testSharingConfiguration() {
   check(indexSource.includes("console.error('[share] showShareMenu fail'"))
   check(indexSource.includes('onShareAppMessage()'))
   check(indexSource.includes('onShareTimeline()'))
-  check(indexSource.includes("title: '给截图加个手机壳，让每张截图更出片'"))
-  check(indexSource.includes("path: '/pages/index/index'"))
-  check(indexSource.includes("query: ''"))
+  check(indexSource.includes("require('../../utils/share')"))
+  check(indexSource.includes('return getHomeShareAppMessage()'))
+  check(indexSource.includes('return getHomeShareTimeline()'))
   check(editorSource.includes('enablePageShare()'))
   check(editorSource.includes('onShareAppMessage()'))
   check(!editorSource.includes('onShareTimeline()'))
