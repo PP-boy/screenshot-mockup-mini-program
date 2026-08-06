@@ -79,14 +79,14 @@ Page({
 
   onShareAppMessage() {
     return {
-      title: '给截图加个手机壳，几秒生成样机图',
+      title: '给截图加个手机壳，让每张截图更出片',
       path: '/pages/index/index'
     }
   },
 
   onShareTimeline() {
     return {
-      title: '给截图加个手机壳，几秒生成样机图',
+      title: '给截图加个手机壳，让每张截图更出片',
       query: ''
     }
   }

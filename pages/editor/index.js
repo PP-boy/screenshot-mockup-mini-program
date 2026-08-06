@@ -11,6 +11,12 @@ const {
   resolveAdaptiveBackgroundColor
 } = require('../../utils/canvas-composer')
 const {
+  getFileExtension,
+  getDataType,
+  inspectPngData,
+  shouldCopyPngFile
+} = require('../../utils/png-export')
+const {
   FIT_MODE_CONTAIN,
   FIT_MODE_COVER,
   FIT_MODE_SAFE,
@@ -33,6 +39,7 @@ const {
   getEditorShareAppMessage
 } = require('../../utils/share')
 
+const SAVE_SUCCESS_NOTICE_STORAGE_KEY = 'screenshot_shell.save_success_original_read_v1'
 const MODELS = getAvailableModels()
 const DEFAULT_MODEL = MODELS[0]
 const DEFAULT_COLOR_BY_MODEL = getDefaultColorByModel()
@@ -65,11 +72,13 @@ Page({
     currentScreenBackgroundColor: 'transparent',
     isLongScreenshot: false,
     isChoosingMore: false,
-    isSaving: false
+    isSaving: false,
+    showSaveSuccessModal: false
   },
 
   onLoad() {
     enablePageShare()
+    this.loadSaveSuccessNoticeState()
 
     try {
       const windowInfo = wx.getWindowInfo()
@@ -81,6 +90,18 @@ Page({
     }
 
     this.refreshImages()
+  },
+
+  loadSaveSuccessNoticeState() {
+    this.hasReadSaveSuccessNotice = false
+    try {
+      this.hasReadSaveSuccessNotice = (
+        wx.getStorageSync(SAVE_SUCCESS_NOTICE_STORAGE_KEY) === true
+      )
+    } catch (error) {
+      // Storage is optional for the current session; the modal still works if unavailable.
+    }
+    this.hasShownSaveSuccessModal = this.hasReadSaveSuccessNotice
   },
 
   onUnload() {
@@ -440,6 +461,7 @@ Page({
       let successTitle = images.length === 1
         ? '已保存到相册'
         : `已保存 ${images.length} 张图片`
+      let savedCount = 0
 
       if (images.length > 1) {
         const saveScope = await this.chooseSaveScope(images.length)
@@ -460,21 +482,6 @@ Page({
       const imageCount = images.length
       const adaptiveBackgroundCache = this.adaptiveBackgroundCache || {}
 
-      try {
-        await this.ensureAlbumPermission()
-      } catch (error) {
-        if (error && error.code === 'permission-guided') {
-          throw error
-        }
-        throw this.createBatchSaveError(
-          error,
-          0,
-          'permission',
-          0,
-          imageCount
-        )
-      }
-
       const frameConfig = getFrameConfig(
         this.data.currentModel.id,
         this.data.activeColorId
@@ -491,7 +498,13 @@ Page({
           mask: true
         })
         isLoading = true
-        let currentStage = 'generate'
+        let currentStage = 'read'
+        this.currentExportMetadata = {
+          tempFilePath: images[index] && images[index].tempFilePath,
+          fileExtension: getFileExtension(
+            images[index] && images[index].tempFilePath
+          )
+        }
 
         try {
           const image = await this.ensureImageDimensions(images[index])
@@ -507,6 +520,7 @@ Page({
             currentImage: allImages[this.data.currentIndex]
           })
 
+          currentStage = 'generate'
           const compositionResult = await composeTransparentPng({
             canvas,
             screenshotPath: image.tempFilePath,
@@ -523,6 +537,7 @@ Page({
             ] || null
           })
           await this.waitForCanvasFlush()
+          currentStage = 'validate'
           const tempFilePath = await this.exportCanvasToPng(
             canvas,
             compositionResult.exportRect,
@@ -530,35 +545,71 @@ Page({
           )
           currentStage = 'save'
           await this.savePngToAlbum(tempFilePath)
+          savedCount += 1
         } catch (error) {
-          throw this.createBatchSaveError(
+          const batchError = this.createBatchSaveError(
             error,
             index,
-            currentStage,
+            error && error.stage ? error.stage : currentStage,
             index,
             imageCount
           )
+          this.recordExportError(batchError)
+          throw batchError
         }
+      }
+
+      if (savedCount !== imageCount) {
+        throw new Error('save-count-mismatch')
       }
 
       wx.hideLoading()
       isLoading = false
-      wx.showToast({
-        title: successTitle,
-        icon: 'success'
-      })
+      this.markSaveSuccessNoticeRead()
+      if (!this.hasShownSaveSuccessModal) {
+        this.hasShownSaveSuccessModal = true
+        this.setData({ showSaveSuccessModal: true })
+      } else {
+        wx.showToast({
+          title: successTitle,
+          icon: 'success'
+        })
+      }
     } catch (error) {
       if (isLoading) {
         wx.hideLoading()
       }
 
       if (!error || error.code !== 'permission-guided') {
+        this.recordExportError(error)
         this.showSaveError(error)
       }
     } finally {
+      await this.cleanupGeneratedExportFiles()
+      this.currentExportMetadata = null
       this.setData({ isSaving: false })
     }
   },
+
+  markSaveSuccessNoticeRead() {
+    this.hasReadSaveSuccessNotice = true
+    try {
+      wx.setStorageSync(SAVE_SUCCESS_NOTICE_STORAGE_KEY, true)
+    } catch (error) {
+      if (typeof wx.setStorage === 'function') {
+        wx.setStorage({
+          key: SAVE_SUCCESS_NOTICE_STORAGE_KEY,
+          data: true
+        })
+      }
+    }
+  },
+
+  closeSaveSuccessModal() {
+    this.setData({ showSaveSuccessModal: false })
+  },
+
+  noop() {},
 
   chooseSaveScope(imageCount) {
     return new Promise((resolve) => {
@@ -585,10 +636,112 @@ Page({
       batchError.errMsg = error.errMsg
     }
     batchError.imageIndex = index
-    batchError.stage = stage
+    batchError.stage = error && error.stage ? error.stage : stage
     batchError.savedCount = savedCount
     batchError.totalCount = totalCount || this.data.images.length
+    const metadata = Object.assign(
+      {},
+      this.currentExportMetadata || {},
+      error && error.exportMetadata ? error.exportMetadata : {},
+      error && error.tempFilePath
+        ? {
+          tempFilePath: error.tempFilePath,
+          fileExtension: error.fileExtension,
+          fileHeader: error.fileHeader,
+          dataType: error.dataType,
+          fileSize: error.fileSize,
+          normalizedPath: error.normalizedPath
+        }
+        : {}
+    )
+    batchError.tempFilePath = metadata.tempFilePath || ''
+    batchError.fileExtension = metadata.fileExtension || ''
+    batchError.fileHeader = metadata.fileHeader || ''
+    batchError.dataType = metadata.dataType || ''
+    batchError.fileSize = Number(metadata.fileSize) || 0
+    batchError.normalizedPath = metadata.normalizedPath || ''
+    batchError.runtime = error && error.runtime
+      ? error.runtime
+      : this.getRuntimeInfo()
     return batchError
+  },
+
+  getRuntimeInfo() {
+    try {
+      const systemInfo = typeof wx.getSystemInfoSync === 'function'
+        ? wx.getSystemInfoSync()
+        : {}
+      const platform = systemInfo.platform || ''
+      return {
+        wechatVersion: systemInfo.version || systemInfo.clientVersion || '',
+        baseLibraryVersion: systemInfo.SDKVersion || '',
+        platform,
+        system: systemInfo.system || '',
+        androidVersion: /^android$/i.test(platform)
+          ? systemInfo.system || ''
+          : ''
+      }
+    } catch (error) {
+      return {
+        wechatVersion: '',
+        baseLibraryVersion: '',
+        platform: '',
+        system: '',
+        androidVersion: ''
+      }
+    }
+  },
+
+  getExportMetadata(filePath, inspection, normalizedPath = '') {
+    return {
+      tempFilePath: filePath || '',
+      normalizedPath: normalizedPath || '',
+      fileExtension: getFileExtension(filePath),
+      fileHeader: inspection && inspection.header ? inspection.header : '',
+      dataType: inspection && inspection.dataType ? inspection.dataType : '',
+      fileSize: inspection && inspection.byteLength
+        ? inspection.byteLength
+        : 0
+    }
+  },
+
+  createExportStageError(error, stage, metadata = {}) {
+    const exportError = error instanceof Error
+      ? error
+      : new Error(error && error.errMsg ? error.errMsg : 'export-failed')
+    if (error && error.errMsg) {
+      exportError.errMsg = error.errMsg
+    }
+    exportError.stage = stage
+    exportError.exportMetadata = Object.assign(
+      {},
+      exportError.exportMetadata || {},
+      metadata
+    )
+    exportError.runtime = this.getRuntimeInfo()
+    Object.keys(exportError.exportMetadata).forEach((key) => {
+      exportError[key] = exportError.exportMetadata[key]
+    })
+    return exportError
+  },
+
+  recordExportError(error) {
+    if (!error) {
+      return
+    }
+
+    const metadata = error.exportMetadata || {}
+    console.error('[export] failure', {
+      errMsg: error.errMsg || '',
+      message: error.message || '',
+      stage: error.stage || '',
+      tempFilePath: error.tempFilePath || metadata.tempFilePath || '',
+      fileExtension: error.fileExtension || metadata.fileExtension || '',
+      fileHeader: error.fileHeader || metadata.fileHeader || '',
+      dataType: error.dataType || metadata.dataType || '',
+      fileSize: Number(error.fileSize || metadata.fileSize) || 0,
+      runtime: error.runtime || this.getRuntimeInfo()
+    })
   },
 
   showSaveError(error) {
@@ -600,7 +753,6 @@ Page({
       ? error.totalCount
       : this.data.images.length
     const errorMessage = error && error.message ? error.message : ''
-    const nativeMessage = error && error.errMsg ? error.errMsg : ''
     let reason = '处理失败，请重试'
 
     if (error && error.stage === 'permission') {
@@ -613,23 +765,26 @@ Page({
       return
     }
 
-    if (errorMessage === 'image-load-failed') {
+    if (errorMessage === 'image-load-failed' || error.stage === 'read') {
       reason = '图片读取失败'
     } else if (errorMessage === 'invalid-image-size') {
       reason = '图片尺寸异常'
     } else if (
       errorMessage === 'empty-export-path' ||
-      errorMessage === 'invalid-png-data'
+      errorMessage === 'invalid-png-data' ||
+      errorMessage === 'opaque-export-corners' ||
+      errorMessage === 'canvas-alpha-validation-not-supported' ||
+      errorMessage === 'jpeg-export' ||
+      error.stage === 'validate' ||
+      error.stage === 'normalizePath' ||
+      error.stage === 'copy'
     ) {
       reason = 'PNG 文件生成失败'
     } else if (errorMessage === 'offscreen-export-not-supported') {
       reason = '当前设备不支持离屏导出'
     } else if (errorMessage === 'adaptive-color-sampling-failed') {
       reason = '无法读取截图背景色'
-    } else if (
-      nativeMessage.indexOf('auth deny') !== -1 ||
-      nativeMessage.indexOf('authorize') !== -1
-    ) {
+    } else if (this.isPermissionError(error)) {
       reason = '相册权限未开启'
     } else if (error && error.stage === 'save') {
       reason = '写入相册失败，请检查权限或存储空间'
@@ -645,32 +800,15 @@ Page({
     })
   },
 
-  ensureAlbumPermission() {
-    return new Promise((resolve, reject) => {
-      wx.getSetting({
-        success: (settingResult) => {
-          const permission = settingResult.authSetting['scope.writePhotosAlbum']
-          if (permission === true) {
-            resolve()
-            return
-          }
-
-          if (permission === false) {
-            this.showAlbumPermissionGuide().then(resolve).catch(reject)
-            return
-          }
-
-          wx.authorize({
-            scope: 'scope.writePhotosAlbum',
-            success: resolve,
-            fail: () => {
-              this.showAlbumPermissionGuide().then(resolve).catch(reject)
-            }
-          })
-        },
-        fail: reject
-      })
-    })
+  isPermissionError(error) {
+    const nativeMessage = String(error && error.errMsg ? error.errMsg : '')
+      .toLowerCase()
+    return [
+      'auth deny',
+      'authorize',
+      'permission denied',
+      'access denied'
+    ].some((keyword) => nativeMessage.indexOf(keyword) !== -1)
   },
 
   showAlbumPermissionGuide() {
@@ -775,6 +913,8 @@ Page({
       await this.waitForCanvasFlush()
     }
 
+    this.validateTransparentCorners(targetCanvas, targetRect)
+
     return new Promise((resolve, reject) => {
       wx.canvasToTempFilePath({
         canvas: targetCanvas,
@@ -788,20 +928,232 @@ Page({
         quality: 1,
         success: (result) => {
           if (!result.tempFilePath) {
-            reject(new Error('empty-export-path'))
+            reject(this.createExportStageError(
+              new Error('empty-export-path'),
+              'normalizePath'
+            ))
             return
           }
 
-          resolve(result.tempFilePath)
+          this.normalizePngTempFile(result.tempFilePath, exportIndex)
+            .then(resolve)
+            .catch((error) => {
+              // 只有 canvasToTempFilePath 生成的文件无法读取或校验时，才走最后的离屏兜底。
+              this.recordExportError(error)
+              this.writeOffscreenCanvasPng(
+                targetCanvas,
+                targetRect,
+                exportIndex
+              ).then((filePath) => (
+                this.normalizePngTempFile(filePath, exportIndex)
+              )).then(resolve).catch(reject)
+            })
         },
-        fail: () => {
+        fail: (error) => {
+          const exportError = this.createExportStageError(
+            error,
+            'generate'
+          )
+          this.recordExportError(exportError)
           this.writeOffscreenCanvasPng(
             targetCanvas,
             targetRect,
             exportIndex
-          ).then(resolve).catch(reject)
+          ).then((filePath) => (
+            this.normalizePngTempFile(filePath, exportIndex)
+          )).then(resolve).catch(reject)
         }
       }, this)
+    })
+  },
+
+  validateTransparentCorners(canvas, rect) {
+    const context = canvas && canvas.getContext ? canvas.getContext('2d') : null
+    if (!context || typeof context.getImageData !== 'function') {
+      throw new Error('canvas-alpha-validation-not-supported')
+    }
+
+    const points = [
+      [rect.x, rect.y],
+      [rect.x + rect.width - 1, rect.y],
+      [rect.x, rect.y + rect.height - 1],
+      [rect.x + rect.width - 1, rect.y + rect.height - 1]
+    ]
+    const alphaValues = points.map(([x, y]) => (
+      context.getImageData(x, y, 1, 1).data[3]
+    ))
+    if (alphaValues.some((alpha) => alpha !== 0)) {
+      throw new Error('opaque-export-corners')
+    }
+  },
+
+  readPngFile(filePath) {
+    return new Promise((resolve, reject) => {
+      wx.getFileSystemManager().readFile({
+        filePath,
+        success: (result) => {
+          const sourceDataType = getDataType(result.data)
+          const data = this.decodeReadFileData(result.data)
+          const inspection = inspectPngData(data)
+          const metadata = this.getExportMetadata(filePath, inspection)
+          console.log('[export] read file', {
+            filePath,
+            sourceDataType,
+            dataType: inspection.dataType,
+            fileSize: inspection.byteLength,
+            header: inspection.header
+          })
+          if (inspection.isJpeg) {
+            reject(this.createExportStageError(
+              new Error('jpeg-export'),
+              'validate',
+              metadata
+            ))
+            return
+          }
+          if (!inspection.isPng || !inspection.hasAlphaChannel) {
+            reject(this.createExportStageError(
+              new Error('invalid-png-data'),
+              'validate',
+              metadata
+            ))
+            return
+          }
+
+          resolve({
+            inspection,
+            metadata
+          })
+        },
+        fail: (error) => reject(this.createExportStageError(
+          error,
+          'read',
+          this.getExportMetadata(filePath)
+        ))
+      })
+    })
+  },
+
+  decodeReadFileData(data) {
+    if (typeof data !== 'string') {
+      return data
+    }
+
+    const candidate = data
+      .trim()
+      .replace(/^data:image\/(?:png|jpeg);base64,/i, '')
+      .replace(/\s+/g, '')
+    const isBase64 = (
+      candidate.length > 0 &&
+      candidate.length % 4 === 0 &&
+      /^[A-Za-z0-9+/]*={0,2}$/.test(candidate)
+    )
+    if (isBase64 && typeof wx.base64ToArrayBuffer === 'function') {
+      try {
+        const decoded = wx.base64ToArrayBuffer(candidate)
+        const inspection = inspectPngData(decoded)
+        if (inspection.isPng || inspection.isJpeg) {
+          return decoded
+        }
+      } catch (error) {
+        // Keep the original binary string for the strict header check below.
+      }
+    }
+    return data
+  },
+
+  getNextExportFilePath(exportIndex = 0) {
+    this.exportFileSequence = (this.exportFileSequence || 0) + 1
+    return `${wx.env.USER_DATA_PATH}/ai-screenshot-export-${Date.now()}-${exportIndex}-${this.exportFileSequence}.png`
+  },
+
+  trackGeneratedExportFile(filePath) {
+    if (!filePath || typeof filePath !== 'string') {
+      return
+    }
+
+    const userDataPath = wx.env && wx.env.USER_DATA_PATH
+    if (
+      userDataPath &&
+      filePath.indexOf(`${userDataPath}/ai-screenshot-export-`) === 0
+    ) {
+      this.exportTempFiles = this.exportTempFiles || []
+      if (this.exportTempFiles.indexOf(filePath) === -1) {
+        this.exportTempFiles.push(filePath)
+      }
+    }
+  },
+
+  copyPngFile(filePath, inspection, exportIndex = 0) {
+    return new Promise((resolve, reject) => {
+      const destinationPath = this.getNextExportFilePath(exportIndex)
+      wx.getFileSystemManager().copyFile({
+        filePath,
+        destPath: destinationPath,
+        success: () => {
+          this.trackGeneratedExportFile(destinationPath)
+          this.readPngFile(destinationPath).then((result) => {
+            this.currentExportMetadata = Object.assign(
+              {},
+              this.currentExportMetadata || {},
+              this.getExportMetadata(
+                filePath,
+                inspection,
+                destinationPath
+              ),
+              {
+                fileHeader: result.inspection.header,
+                fileSize: result.inspection.byteLength
+              }
+            )
+            resolve(destinationPath)
+          }).catch((error) => {
+            reject(this.createExportStageError(
+              error,
+              'copy',
+              this.getExportMetadata(filePath, inspection, destinationPath)
+            ))
+          })
+        },
+        fail: (error) => reject(this.createExportStageError(
+          error,
+          'copy',
+          this.getExportMetadata(filePath, inspection, destinationPath)
+        ))
+      })
+    })
+  },
+
+  normalizePngTempFile(filePath, exportIndex = 0) {
+    if (!filePath) {
+      return Promise.reject(this.createExportStageError(
+        new Error('empty-export-path'),
+        'normalizePath'
+      ))
+    }
+
+    return this.readPngFile(filePath).then(({ inspection, metadata }) => {
+      this.currentExportMetadata = Object.assign(
+        {},
+        this.currentExportMetadata || {},
+        metadata
+      )
+      console.log('[export] validated PNG', {
+        filePath,
+        extension: metadata.fileExtension,
+        header: metadata.fileHeader,
+        fileSize: metadata.fileSize,
+        width: inspection.width,
+        height: inspection.height,
+        colorType: inspection.colorType,
+        hasAlphaChannel: inspection.hasAlphaChannel
+      })
+
+      if (!shouldCopyPngFile(filePath, inspection)) {
+        return filePath
+      }
+
+      return this.copyPngFile(filePath, inspection, exportIndex)
     })
   },
 
@@ -814,7 +1166,10 @@ Page({
           height: exportRect.height
         })
         if (!cropCanvas) {
-          reject(new Error('offscreen-export-not-supported'))
+          reject(this.createExportStageError(
+            new Error('offscreen-export-not-supported'),
+            'generate'
+          ))
           return
         }
 
@@ -835,27 +1190,53 @@ Page({
           ? cropCanvas
           : cropContext.canvas
         if (!dataUrlCanvas || typeof dataUrlCanvas.toDataURL !== 'function') {
-          reject(new Error('offscreen-export-not-supported'))
+          reject(this.createExportStageError(
+            new Error('offscreen-export-not-supported'),
+            'generate'
+          ))
           return
         }
 
         const dataUrl = dataUrlCanvas.toDataURL('image/png')
         const base64Data = dataUrl.replace(/^data:image\/png;base64,/, '')
         if (!base64Data || base64Data === dataUrl) {
-          reject(new Error('invalid-png-data'))
+          reject(this.createExportStageError(
+            new Error('invalid-png-data'),
+            'validate'
+          ))
           return
         }
 
-        const filePath = `${wx.env.USER_DATA_PATH}/screenshot-shell-export-${Date.now()}-${exportIndex}.png`
-        wx.getFileSystemManager().writeFile({
+        const filePath = this.getNextExportFilePath(exportIndex)
+        let fileData = base64Data
+        let fileEncoding = 'base64'
+        if (typeof wx.base64ToArrayBuffer === 'function') {
+          try {
+            fileData = wx.base64ToArrayBuffer(base64Data)
+            fileEncoding = ''
+          } catch (error) {
+            fileData = base64Data
+          }
+        }
+        const writeOptions = {
           filePath,
-          data: base64Data,
-          encoding: 'base64',
-          success: () => resolve(filePath),
-          fail: reject
-        })
+          data: fileData,
+          success: () => {
+            this.trackGeneratedExportFile(filePath)
+            resolve(filePath)
+          },
+          fail: (error) => reject(this.createExportStageError(
+            error,
+            'copy',
+            this.getExportMetadata(filePath)
+          ))
+        }
+        if (fileEncoding) {
+          writeOptions.encoding = fileEncoding
+        }
+        wx.getFileSystemManager().writeFile(writeOptions)
       } catch (error) {
-        reject(error)
+        reject(this.createExportStageError(error, 'generate'))
       }
     })
   },
@@ -866,13 +1247,72 @@ Page({
     })
   },
 
-  savePngToAlbum(filePath) {
-    return new Promise((resolve, reject) => {
-      wx.saveImageToPhotosAlbum({
+  cleanupGeneratedExportFiles() {
+    const paths = this.exportTempFiles || []
+    this.exportTempFiles = []
+    if (!paths.length || typeof wx.getFileSystemManager !== 'function') {
+      return Promise.resolve()
+    }
+
+    let fileSystemManager
+    try {
+      fileSystemManager = wx.getFileSystemManager()
+    } catch (error) {
+      return Promise.resolve()
+    }
+    return Promise.all(paths.map((filePath) => new Promise((resolve) => {
+      if (typeof fileSystemManager.unlink !== 'function') {
+        resolve()
+        return
+      }
+      fileSystemManager.unlink({
         filePath,
         success: resolve,
-        fail: reject
+        fail: resolve
       })
+    }))).then(() => undefined)
+  },
+
+  savePngToAlbum(filePath) {
+    return new Promise((resolve, reject) => {
+      const attemptSave = (retryCount) => {
+        wx.saveImageToPhotosAlbum({
+          filePath,
+          success: resolve,
+          fail: (error) => {
+            const metadata = Object.assign(
+              {},
+              this.currentExportMetadata || {},
+              { normalizedPath: filePath }
+            )
+            const enrichedError = this.createExportStageError(
+              error,
+              'save',
+              metadata
+            )
+            if (this.isPermissionError(error) && retryCount === 0) {
+              this.showAlbumPermissionGuide().then(() => {
+                attemptSave(1)
+              }).catch((guideError) => {
+                guideError.stage = 'permission'
+                guideError.errMsg = enrichedError.errMsg || ''
+                guideError.message = enrichedError.message || ''
+                guideError.exportMetadata = metadata
+                Object.keys(metadata).forEach((key) => {
+                  guideError[key] = metadata[key]
+                })
+                guideError.runtime = this.getRuntimeInfo()
+                this.recordExportError(guideError)
+                reject(guideError)
+              })
+              return
+            }
+            reject(enrichedError)
+          }
+        })
+      }
+
+      attemptSave(0)
     })
   },
 

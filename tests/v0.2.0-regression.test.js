@@ -1,11 +1,13 @@
 const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
+const zlib = require('zlib')
 
 const imageSettings = require('../utils/image-settings')
 const deviceFrames = require('../utils/device-frames')
 const imageLayout = require('../utils/image-layout')
 const share = require('../utils/share')
+const pngExport = require('../utils/png-export')
 
 const projectRoot = path.resolve(__dirname, '..')
 let assertionCount = 0
@@ -23,6 +25,83 @@ function equal(actual, expected, message) {
 function deepEqual(actual, expected, message) {
   assert.deepStrictEqual(actual, expected, message)
   assertionCount += 1
+}
+
+function readPngCornerAlpha(data) {
+  const signature = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+  assert(data.subarray(0, 8).equals(signature), 'PNG signature is invalid')
+
+  let offset = 8
+  let width = 0
+  let height = 0
+  let colorType = null
+  const idat = []
+  while (offset < data.length) {
+    const length = data.readUInt32BE(offset)
+    const type = data.subarray(offset + 4, offset + 8).toString('ascii')
+    const chunk = data.subarray(offset + 8, offset + 8 + length)
+    offset += length + 12
+    if (type === 'IHDR') {
+      width = chunk.readUInt32BE(0)
+      height = chunk.readUInt32BE(4)
+      colorType = chunk[9]
+    } else if (type === 'IDAT') {
+      idat.push(chunk)
+    } else if (type === 'IEND') {
+      break
+    }
+  }
+
+  assert.strictEqual(colorType, 6, 'Expected non-interlaced RGBA PNG')
+  const raw = zlib.inflateSync(Buffer.concat(idat))
+  const bytesPerPixel = 4
+  const stride = width * bytesPerPixel
+  const rows = []
+  let rawOffset = 0
+  let previous = Buffer.alloc(stride)
+
+  for (let rowIndex = 0; rowIndex < height; rowIndex += 1) {
+    const filter = raw[rawOffset]
+    rawOffset += 1
+    const row = Buffer.from(raw.subarray(rawOffset, rawOffset + stride))
+    rawOffset += stride
+    for (let index = 0; index < stride; index += 1) {
+      const left = index >= bytesPerPixel ? row[index - bytesPerPixel] : 0
+      const up = previous[index]
+      const upperLeft = index >= bytesPerPixel
+        ? previous[index - bytesPerPixel]
+        : 0
+      if (filter === 1) {
+        row[index] = (row[index] + left) & 0xFF
+      } else if (filter === 2) {
+        row[index] = (row[index] + up) & 0xFF
+      } else if (filter === 3) {
+        row[index] = (row[index] + Math.floor((left + up) / 2)) & 0xFF
+      } else if (filter === 4) {
+        const estimate = left + up - upperLeft
+        const leftDistance = Math.abs(estimate - left)
+        const upDistance = Math.abs(estimate - up)
+        const upperLeftDistance = Math.abs(estimate - upperLeft)
+        const predictor = leftDistance <= upDistance && leftDistance <= upperLeftDistance
+          ? left
+          : upDistance <= upperLeftDistance
+            ? up
+            : upperLeft
+        row[index] = (row[index] + predictor) & 0xFF
+      } else {
+        assert.strictEqual(filter, 0, `Unsupported PNG filter ${filter}`)
+      }
+    }
+    rows.push(row)
+    previous = row
+  }
+
+  return [
+    rows[0][3],
+    rows[0][(width - 1) * 4 + 3],
+    rows[height - 1][3],
+    rows[height - 1][(width - 1) * 4 + 3]
+  ]
 }
 
 function readProjectFile(relativePath) {
@@ -240,8 +319,196 @@ function testProjectIntegration() {
   )), 'Tests directory must be excluded from the mini program package')
 }
 
+function testPngExportConfiguration() {
+  const editorSource = readProjectFile('pages/editor/index.js')
+  const composerSource = readProjectFile('utils/canvas-composer.js')
+  const pngExportSource = readProjectFile('utils/png-export.js')
+
+  check(editorSource.includes("fileType: 'png'"))
+  check(editorSource.includes("toDataURL('image/png')"))
+  check(editorSource.includes('.png'))
+  check(editorSource.includes('normalizePngTempFile'))
+  check(editorSource.includes('wx.getFileSystemManager().copyFile'))
+  check(editorSource.includes('destPath: destinationPath'))
+  check(editorSource.includes('ai-screenshot-export-'))
+  check(editorSource.includes('getRuntimeInfo'))
+  for (const stage of [
+    'generate',
+    'read',
+    'validate',
+    'normalizePath',
+    'copy',
+    'permission',
+    'save'
+  ]) {
+    check(editorSource.includes(`'${stage}'`), `Missing export stage: ${stage}`)
+  }
+  check(editorSource.includes('attemptSave(1)'))
+  check(editorSource.includes('cleanupGeneratedExportFiles'))
+  check(editorSource.includes('wx.base64ToArrayBuffer(base64Data)'))
+  check(editorSource.includes('decodeReadFileData(result.data)'))
+  check(editorSource.includes('sourceDataType'))
+  check(editorSource.includes("dataType: inspection.dataType"))
+  check(!editorSource.includes('await this.ensureAlbumPermission()'))
+  check(!editorSource.match(/wx\.authorize\s*\(/))
+  check(editorSource.includes('validateTransparentCorners'))
+  check(editorSource.includes('getImageData(x, y, 1, 1).data[3]'))
+  check(!editorSource.match(/fileType:\s*['\"](?:jpg|jpeg)['\"]/i))
+  check(!editorSource.match(/image\/jpeg/i))
+  check(!composerSource.match(/fileType:\s*['\"](?:jpg|jpeg)['\"]/i))
+  check(!composerSource.match(/image\/jpeg/i))
+  check(pngExportSource.includes('PNG_SIGNATURE'))
+
+  const framePath = path.join(
+    projectRoot,
+    'assets/device-frames/v1.0/transparent/iphone-17-pro-silver.png'
+  )
+  const frameData = fs.readFileSync(framePath)
+  const frameInspection = pngExport.inspectPngData(frameData)
+  check(frameInspection.isPng, 'Frame must have a PNG signature')
+  check(frameInspection.hasAlphaChannel, 'Frame must retain an alpha channel')
+  equal(frameInspection.colorType, 6, 'Frame must be RGBA PNG')
+  equal(frameInspection.dataType, 'Buffer')
+  deepEqual(readPngCornerAlpha(frameData), [0, 0, 0, 0])
+  const frameBytes = Uint8Array.from(frameData)
+  const frameArrayBufferInspection = pngExport.inspectPngData(frameBytes.buffer)
+  check(frameArrayBufferInspection.isPng)
+  let frameBinaryString = ''
+  for (let offset = 0; offset < frameBytes.length; offset += 8192) {
+    const chunk = frameBytes.subarray(offset, offset + 8192)
+    frameBinaryString += String.fromCharCode.apply(null, chunk)
+  }
+  const frameBinaryStringInspection = pngExport.inspectPngData(
+    frameBinaryString
+  )
+  check(frameBinaryStringInspection.isPng)
+  const paddedFrame = new Uint8Array(frameBytes.length + 8)
+  paddedFrame.set(frameBytes, 4)
+  const frameViewInspection = pngExport.inspectPngData(
+    paddedFrame.subarray(4, 4 + frameBytes.length)
+  )
+  check(frameViewInspection.isPng)
+  equal(frameViewInspection.header, '89 50 4e 47 0d 0a 1a 0a')
+  check(pngExport.isPngFilePath('/tmp/export-0.png'))
+  check(!pngExport.isPngFilePath('/tmp/export-0.jpg'))
+  equal(pngExport.getFileExtension('/tmp/wxfile-export'), '')
+  equal(pngExport.getFileExtension('/tmp/wxfile-export.jpg'), 'jpg')
+  equal(pngExport.getFileExtension('/tmp/wxfile-export.png'), 'png')
+  equal(
+    pngExport.getFileExtension('http://usr/ai-screenshot-export-1-0-1.png'),
+    'png'
+  )
+  check(pngExport.shouldCopyPngFile('/tmp/wxfile-export', frameInspection))
+  check(pngExport.shouldCopyPngFile('/tmp/wxfile-export.jpg', frameInspection))
+  check(!pngExport.shouldCopyPngFile('/tmp/wxfile-export.png', frameInspection))
+  check(!pngExport.shouldCopyPngFile(
+    'http://usr/ai-screenshot-export-1786024477793-0-2.png',
+    frameInspection
+  ))
+  equal(
+    pngExport.getHeaderHex(frameData),
+    '89 50 4e 47 0d 0a 1a 0a'
+  )
+
+  const jpegInspection = pngExport.inspectPngData(
+    Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+  )
+  check(jpegInspection.isJpeg, 'JPEG data must be detected by content')
+  check(!jpegInspection.isPng, 'JPEG data must not be treated as PNG')
+  check(!jpegInspection.hasAlphaChannel)
+  check(!pngExport.shouldCopyPngFile('/tmp/wxfile-export.jpg', jpegInspection))
+  const invalidInspection = pngExport.inspectPngData(Uint8Array.from([1, 2, 3, 4]))
+  check(!invalidInspection.isPng)
+  check(invalidInspection.header === '01 02 03 04')
+  check(!editorSource.match(/filePath\.replace\([^\n]*\.png/))
+  check((editorSource.match(/wx\.saveImageToPhotosAlbum\(/g) || []).length === 1)
+
+  const saveSource = editorSource.slice(
+    editorSource.indexOf('async saveCurrentImage()'),
+    editorSource.indexOf('chooseSaveScope(imageCount)')
+  )
+  check((saveSource.match(/savePngToAlbum\(/g) || []).length >= 1)
+  check(saveSource.includes('for (let index = 0; index < images.length; index += 1)'))
+  check(saveSource.includes('exportCanvasToPng'))
+}
+
+function testSaveSuccessModal() {
+  const editorSource = readProjectFile('pages/editor/index.js')
+  const editorMarkup = readProjectFile('pages/editor/index.wxml')
+  const editorStyles = readProjectFile('pages/editor/index.wxss')
+  const successNoticeMethodStart = editorSource.indexOf('\n  markSaveSuccessNoticeRead()')
+  const saveFunction = editorSource.slice(
+    editorSource.indexOf('async saveCurrentImage()'),
+    successNoticeMethodStart
+  )
+  const successNoticeMethod = editorSource.slice(
+    successNoticeMethodStart,
+    editorSource.indexOf('noop() {}')
+  )
+  const closeModalMethod = editorSource.slice(
+    editorSource.indexOf('closeSaveSuccessModal()'),
+    editorSource.indexOf('noop() {}')
+  )
+
+  check(editorSource.includes('showSaveSuccessModal: false'))
+  check(editorSource.includes("SAVE_SUCCESS_NOTICE_STORAGE_KEY = 'screenshot_shell.save_success_original_read_v1'"))
+  check(editorSource.includes('loadSaveSuccessNoticeState()'))
+  check(editorSource.includes('wx.getStorageSync(SAVE_SUCCESS_NOTICE_STORAGE_KEY)'))
+  check(editorSource.includes('wx.setStorageSync(SAVE_SUCCESS_NOTICE_STORAGE_KEY, true)'))
+  check(editorSource.includes('markSaveSuccessNoticeRead()'))
+  check(editorSource.includes('let savedCount = 0'))
+  check(editorSource.includes('savedCount += 1'))
+  check(editorSource.includes("throw new Error('save-count-mismatch')"))
+  check(saveFunction.indexOf('await this.savePngToAlbum(tempFilePath)') !== -1)
+  check(saveFunction.indexOf('await this.savePngToAlbum(tempFilePath)') < saveFunction.indexOf('this.markSaveSuccessNoticeRead()'))
+  check(saveFunction.indexOf('this.markSaveSuccessNoticeRead()') < saveFunction.indexOf('this.setData({ showSaveSuccessModal: true })'))
+  check(saveFunction.includes('if (!this.hasShownSaveSuccessModal)'))
+  check(editorSource.includes('this.setData({ showSaveSuccessModal: true })'))
+  check(editorSource.includes('title: successTitle'))
+  check(editorSource.includes('closeSaveSuccessModal()'))
+  check(successNoticeMethod.includes('this.hasReadSaveSuccessNotice = true'))
+  check(successNoticeMethod.includes('wx.setStorageSync(SAVE_SUCCESS_NOTICE_STORAGE_KEY, true)'))
+  check(!closeModalMethod.includes('wx.setStorageSync'))
+  check(!closeModalMethod.includes('savePngToAlbum'))
+  check(saveFunction.includes('if (this.data.isSaving || !this.validateExport())'))
+  check(!saveFunction.includes('this.markSaveSuccessNoticeRead()\n        this.setData({ showSaveSuccessModal: true })'))
+  check(editorMarkup.includes('class="save-success-modal"'))
+  check(editorMarkup.includes('透明 PNG 已保存'))
+  check(editorMarkup.includes('<text class="save-success-modal__check">✓</text>'))
+  check(editorMarkup.includes('微信发送时，记得勾选'))
+  check(editorMarkup.includes('「原图」'))
+  check(editorMarkup.includes('未勾选可能丢失透明背景'))
+  check(editorMarkup.includes('选择图片'))
+  check(editorMarkup.includes('勾选'))
+  check(editorMarkup.includes('发送'))
+  check(editorMarkup.includes('我知道了'))
+  check(editorMarkup.includes('catchtouchmove="noop"'))
+  check(editorStyles.includes('.save-success-modal__mask'))
+  check(editorStyles.includes('.save-success-modal__icon'))
+  const successIconStyle = editorStyles.slice(
+    editorStyles.indexOf('.save-success-modal__icon'),
+    editorStyles.indexOf('.save-success-modal__check')
+  )
+  check(successIconStyle.includes('width: 64px'))
+  check(successIconStyle.includes('height: 64px'))
+  check(successIconStyle.includes('border-radius: 16px'))
+  check(successIconStyle.includes('align-items: center'))
+  check(successIconStyle.includes('justify-content: center'))
+  check(!successIconStyle.includes('transform: rotate'))
+  const successCheckStyle = editorStyles.slice(
+    editorStyles.indexOf('.save-success-modal__check'),
+    editorStyles.indexOf('.save-success-modal__title')
+  )
+  check(successCheckStyle.includes('font-size: 29px'))
+  check(successCheckStyle.includes('line-height: 30px'))
+  check(editorStyles.includes('.save-success-steps'))
+  check(editorStyles.includes('.save-success-step__checkbox'))
+  check(editorStyles.includes('.save-success-modal__button'))
+  check(editorStyles.includes('@keyframes save-success-icon-in'))
+}
+
 function testSharingConfiguration() {
-  const expectedTitle = '给截图加个手机壳，几秒生成样机图'
+  const expectedTitle = '给截图加个手机壳，让每张截图更出片'
   const appMessage = share.getHomeShareAppMessage()
   const editorMessage = share.getEditorShareAppMessage()
   const timelineMessage = share.getHomeShareTimeline()
@@ -286,7 +553,7 @@ function testSharingConfiguration() {
   check(indexSource.includes("console.error('[share] showShareMenu fail'"))
   check(indexSource.includes('onShareAppMessage()'))
   check(indexSource.includes('onShareTimeline()'))
-  check(indexSource.includes("title: '给截图加个手机壳，几秒生成样机图'"))
+  check(indexSource.includes("title: '给截图加个手机壳，让每张截图更出片'"))
   check(indexSource.includes("path: '/pages/index/index'"))
   check(indexSource.includes("query: ''"))
   check(editorSource.includes('enablePageShare()'))
@@ -299,6 +566,8 @@ function testSharingConfiguration() {
 testPerImageSettings()
 testDeviceConfiguration()
 testProjectIntegration()
+testPngExportConfiguration()
+testSaveSuccessModal()
 testSharingConfiguration()
 
 console.log(`V0.2.0 phase-one regression: PASS (${assertionCount} assertions)`)
