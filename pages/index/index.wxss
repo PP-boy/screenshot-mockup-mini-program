@@ -1,0 +1,270 @@
+.home-page {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 46%, rgba(132, 108, 246, 0.07), transparent 36%),
+    #F5F5F3;
+}
+
+.custom-nav {
+  flex: none;
+  background: rgba(245, 245, 243, 0.94);
+}
+
+.custom-nav__title {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 180rpx;
+  font-size: 34rpx;
+  font-weight: 650;
+  letter-spacing: 1rpx;
+}
+
+.home-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 20rpx 40rpx 0;
+  overflow: hidden;
+}
+
+.hero {
+  text-align: center;
+}
+
+.hero__title {
+  display: block;
+}
+
+.hero__title {
+  font-size: 58rpx;
+  line-height: 1.24;
+  font-weight: 700;
+  letter-spacing: -2rpx;
+}
+
+.showcase {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: auto;
+  margin: 0 auto;
+  padding: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  overflow: visible;
+  border-radius: 52rpx;
+  background: transparent;
+  color: #1C1C1E;
+  line-height: 1.4;
+  transition: opacity 120ms ease;
+}
+
+.showcase--pressed {
+  opacity: 0.86;
+}
+
+.showcase--loading {
+  opacity: 0.72;
+}
+
+.showcase__glow {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 650rpx;
+  height: 740rpx;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(132, 108, 246, 0.15);
+  filter: blur(64rpx);
+}
+
+.showcase__device {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 466rpx;
+  height: 1006rpx;
+  filter: drop-shadow(0 30rpx 44rpx rgba(29, 24, 60, 0.16));
+}
+
+.showcase__frame {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.showcase__screen-action {
+  position: absolute;
+  z-index: 1;
+  left: 13.83%;
+  top: 10.74%;
+  width: 72.45%;
+  height: 76.90%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 44rpx;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(132, 108, 246, 0.13), transparent 38%),
+    #FBFBFD;
+}
+
+.add-icon {
+  position: relative;
+  width: 106rpx;
+  height: 106rpx;
+  margin-bottom: 30rpx;
+  border: 3rpx solid rgba(128, 118, 205, 0.22);
+  border-radius: 50%;
+  background: rgba(128, 118, 205, 0.07);
+}
+
+.add-icon__horizontal,
+.add-icon__vertical {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 999rpx;
+  background: #8177C9;
+}
+
+.add-icon__horizontal {
+  width: 42rpx;
+  height: 5rpx;
+}
+
+.add-icon__vertical {
+  width: 5rpx;
+  height: 42rpx;
+}
+
+.showcase__action-title,
+.showcase__action-hint {
+  display: block;
+}
+
+.showcase__action-title {
+  color: #8177C9;
+  font-size: 28rpx;
+  font-weight: 500;
+}
+
+.showcase__action-hint {
+  margin-top: 13rpx;
+  color: #B8B8BD;
+  font-size: 22rpx;
+  font-weight: 400;
+}
+
+.home-footer {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding-bottom: calc(18px + env(safe-area-inset-bottom));
+  font-size: 23rpx;
+  line-height: 30px;
+}
+
+.privacy-note {
+  width: 100%;
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.6;
+  color: #A1A1A7;
+}
+
+.footer-separator {
+  margin: 0 14rpx;
+  color: #C5C5C9;
+}
+
+.guide-button {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  color: #8B7DE2;
+  font-size: 23rpx;
+  font-weight: 400;
+  line-height: 30px;
+}
+
+@media (max-height: 700px) {
+  .home-main {
+    padding-top: 12rpx;
+  }
+
+  .hero__title {
+    font-size: 50rpx;
+  }
+
+  .showcase__device {
+    width: 388rpx;
+    height: 838rpx;
+  }
+
+  .showcase__glow {
+    width: 560rpx;
+    height: 620rpx;
+  }
+
+  .home-footer {
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 340px) {
+  .home-main {
+    padding-left: 24rpx;
+    padding-right: 24rpx;
+  }
+
+  .hero__title {
+    font-size: 50rpx;
+  }
+
+  .showcase__device {
+    width: 388rpx;
+    height: 838rpx;
+  }
+
+  .add-icon {
+    width: 92rpx;
+    height: 92rpx;
+    margin-bottom: 24rpx;
+  }
+
+  .showcase__action-title {
+    font-size: 26rpx;
+  }
+
+  .showcase__action-hint {
+    font-size: 19rpx;
+  }
+
+}
+.hero__subtitle {
+  display: block;
+  margin-top: 12px;
+  color: #77777D;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+}

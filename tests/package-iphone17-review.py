@@ -1,0 +1,364 @@
+"""生成并验证项目根目录唯一审阅包；候选包通过后才原子替换。"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE_ROOT_NAME = "截图出片"
+FINAL_ZIP = ROOT / "截图出片_最新审阅包.zip"
+ROLLBACK_ZIPS = ROOT / "回滚备份" / "历史审阅包"
+DOCS = ROOT / "_review" / "current-delivery-docs"
+RESULTS = ROOT / "_review" / "current-results"
+OFFICIAL = ROOT / "_review" / "2026-10-18-iphone17-official"
+OLD_RESULTS = ROOT / "_review" / "2026-10-18-iphone17" / "rendered"
+
+DEFAULT_NODE = Path(
+    "/Users/pp/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node"
+)
+DEFAULT_NODE_PATH = Path(
+    "/Users/pp/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules"
+)
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def run(command: list[str], *, env: dict[str, str] | None = None) -> str:
+    result = subprocess.run(
+        command,
+        cwd=ROOT,
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"命令失败（{result.returncode}）：{' '.join(command)}\n{result.stdout}"
+        )
+    return result.stdout
+
+
+def add_tree(paths: list[Path], directory: Path) -> None:
+    paths.extend(
+        sorted(
+            file
+            for file in directory.rglob("*")
+            if file.is_file()
+            and "node_modules" not in file.parts
+            and "miniprogram_npm" not in file.parts
+            and "__pycache__" not in file.parts
+        )
+    )
+
+
+def collect_source_files() -> list[Path]:
+    files = [
+        ROOT / ".gitignore",
+        ROOT / "AGENTS.md",
+        ROOT / "app.js",
+        ROOT / "app.json",
+        ROOT / "app.wxss",
+        ROOT / "project.config.json",
+        ROOT / "sitemap.json",
+    ]
+    for directory in [ROOT / "pages", ROOT / "utils", ROOT / "cloudfunctions"]:
+        add_tree(files, directory)
+
+    # 只打入运行代码实际引用的 Pro 素材、官方标准版素材和派生遮罩。
+    add_tree(files, ROOT / "assets" / "device-frames" / "v1.0" / "transparent")
+    add_tree(files, ROOT / "assets" / "device-frames" / "v1.2" / "official")
+
+    for name in [
+        "generate-iphone17-frames.js",
+        "iphone17-render.test.js",
+        "iphone17-flow.test.js",
+        "crop-settings.test.js",
+        "v0.2.0-regression.test.js",
+        "package-iphone17-review.py",
+    ]:
+        files.append(ROOT / "tests" / name)
+    files.append(ROOT / "_review" / "build_review_package.sh")
+    missing = [str(path) for path in files if not path.is_file()]
+    if missing:
+        raise RuntimeError(f"待打包源码缺失：{missing}")
+    return sorted(set(files))
+
+
+def verify_official_bytes() -> dict[str, str]:
+    colors = {
+        "black": "Black",
+        "white": "White",
+        "mist-blue": "Mist Blue",
+        "sage": "Sage",
+        "lavender": "Lavender",
+    }
+    source_dir = OFFICIAL / "extracted" / "Bezel-iPhone-17" / "PNG" / "iPhone 17"
+    runtime_dir = ROOT / "assets" / "device-frames" / "v1.2" / "official" / "iphone-17"
+    hashes: dict[str, str] = {}
+    for color_id, official_name in colors.items():
+        for orientation in ["Portrait", "Landscape"]:
+            original = source_dir / f"iPhone 17 - {official_name} - {orientation}.png"
+            runtime = runtime_dir / f"{color_id}-{orientation.lower()}.png"
+            if original.read_bytes() != runtime.read_bytes():
+                raise RuntimeError(f"运行素材不是官方原文件的原字节复制：{runtime.name}")
+            hashes[runtime.relative_to(ROOT).as_posix()] = sha256(runtime)
+
+    for orientation in ["portrait", "landscape"]:
+        measured = OFFICIAL / "measurements" / f"screen-mask-{orientation}.png"
+        runtime = runtime_dir / measured.name
+        if measured.read_bytes() != runtime.read_bytes():
+            raise RuntimeError(f"运行遮罩与实测证据不一致：{runtime.name}")
+        hashes[runtime.relative_to(ROOT).as_posix()] = sha256(runtime)
+    return hashes
+
+
+def verify_pro_unchanged() -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for path in sorted((ROOT / "assets/device-frames/v1.0/transparent").glob("*.png")):
+        relative = path.relative_to(ROOT).as_posix()
+        head_bytes = subprocess.run(
+            ["git", "show", f"HEAD:{relative}"],
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+        ).stdout
+        if head_bytes != path.read_bytes():
+            raise RuntimeError(f"iPhone 17 Pro 原素材发生变化：{relative}")
+        hashes[relative] = sha256(path)
+    return hashes
+
+
+def copy_file(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+
+
+def write_json(path: Path, value: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def verify_candidate(candidate: Path, expected_source_hashes: dict[str, str]) -> dict[str, object]:
+    with zipfile.ZipFile(candidate) as archive:
+        bad = archive.testzip()
+        if bad:
+            raise RuntimeError(f"ZIP CRC 校验失败：{bad}")
+        names = archive.namelist()
+        if any(name.startswith("/") or ".." in Path(name).parts for name in names):
+            raise RuntimeError("ZIP 内存在不安全路径")
+        lowered = [name.lower() for name in names]
+        forbidden = [
+            name for name in lowered
+            if name.endswith((".dmg", ".psd"))
+            or "/node_modules/" in name
+            or "project.private.config" in name
+            or "/回滚备份/" in name
+            or name.endswith(".env")
+        ]
+        if forbidden:
+            raise RuntimeError(f"ZIP 含禁止内容：{forbidden}")
+
+    with tempfile.TemporaryDirectory(prefix="review-verify-", dir=ROOT) as verify_name:
+        verify_dir = Path(verify_name)
+        with zipfile.ZipFile(candidate) as archive:
+            archive.extractall(verify_dir)
+        package_root = verify_dir / PACKAGE_ROOT_NAME
+        checksum_file = package_root / "SHA256SUMS.txt"
+        listed: dict[str, str] = {}
+        for line in checksum_file.read_text(encoding="utf-8").splitlines():
+            digest, relative = line.split("  ", 1)
+            listed[relative] = digest
+            actual = sha256(package_root / relative)
+            if actual != digest:
+                raise RuntimeError(f"解压后 SHA-256 不一致：{relative}")
+        actual_payload = {
+            file.relative_to(package_root).as_posix()
+            for file in package_root.rglob("*")
+            if file.is_file() and file.name != "SHA256SUMS.txt"
+        }
+        if actual_payload != set(listed):
+            raise RuntimeError("解压后的文件清单与 SHA256SUMS.txt 不一致")
+        for relative, expected in expected_source_hashes.items():
+            packaged = package_root / "源码" / relative
+            if sha256(packaged) != expected:
+                raise RuntimeError(f"包内源码与本轮最终工作区不一致：{relative}")
+        return {
+            "zip_sha256": sha256(candidate),
+            "zip_bytes": candidate.stat().st_size,
+            "verified_files": len(actual_payload) + 1,
+        }
+
+
+def main() -> None:
+    node = Path(os.environ.get("NODE_BINARY", str(DEFAULT_NODE)))
+    if not node.is_file():
+        found = shutil.which("node")
+        if not found:
+            raise RuntimeError("未找到 Node.js")
+        node = Path(found)
+    test_env = os.environ.copy()
+    test_env["NODE_PATH"] = os.environ.get("NODE_PATH", str(DEFAULT_NODE_PATH))
+
+    test_commands = [
+        [str(node), "tests/generate-iphone17-frames.js"],
+        [str(node), "tests/v0.2.0-regression.test.js"],
+        [str(node), "tests/crop-settings.test.js"],
+        [str(node), "--expose-gc", "tests/iphone17-render.test.js"],
+        [str(node), "tests/iphone17-flow.test.js"],
+    ]
+    test_sections = []
+    for command in test_commands:
+        output = run(command, env=test_env)
+        test_sections.append(f"$ {' '.join(command)}\n{output.rstrip()}\n")
+    run(["git", "diff", "--check"])
+
+    official_hashes = verify_official_bytes()
+    pro_hashes = verify_pro_unchanged()
+    source_files = collect_source_files()
+    source_hashes = {
+        path.relative_to(ROOT).as_posix(): sha256(path)
+        for path in source_files
+    }
+    branch = run(["git", "branch", "--show-current"]).strip()
+    head = run(["git", "rev-parse", "HEAD"]).strip()
+    git_status = run(["git", "status", "--short", "--untracked-files=all"])
+    now = dt.datetime.now().astimezone()
+
+    with tempfile.TemporaryDirectory(prefix=".review-package-", dir=ROOT) as temp_name:
+        temp = Path(temp_name)
+        package_root = temp / PACKAGE_ROOT_NAME
+        source_root = package_root / "源码"
+        evidence_root = package_root / "验证证据"
+        review_root = package_root / "审阅说明"
+
+        for source in source_files:
+            copy_file(source, source_root / source.relative_to(ROOT))
+        for source in sorted(DOCS.glob("*.md")):
+            copy_file(source, review_root / source.name)
+
+        license_dir = OFFICIAL / "extracted" / "Bezel-iPhone-17"
+        copy_file(
+            license_dir / "Apple Design Resources License.rtf",
+            review_root / "来源与许可" / "Apple Design Resources License.rtf",
+        )
+        copy_file(
+            license_dir / "Apple Design Resources License.txt",
+            review_root / "来源与许可" / "Apple Design Resources License.txt",
+        )
+        copy_file(OFFICIAL / "核查报告.md", review_root / "来源与许可" / "官方素材核查报告.md")
+
+        evidence_files = {
+            OFFICIAL / "preview" / "04-官方五色原图-Portrait与Landscape.png": "官方五色原图对照.png",
+            OFFICIAL / "preview" / "05-官方五色截图贴合实测.png": "官方五色贴合实测.png",
+            OLD_RESULTS / "comparison.png": "旧版自绘样机对照.png",
+            RESULTS / "rendered" / "comparison.png": "新版官方样机对照.png",
+            RESULTS / "rendered" / "iphone-17-mist-blue-landscape-cover.png": "实际合成-青雾蓝横版-Cover.png",
+            RESULTS / "rendered" / "iphone-17-lavender-portrait-safe.png": "实际合成-薰衣草紫竖版-Safe.png",
+        }
+        for source, name in evidence_files.items():
+            if not source.is_file():
+                raise RuntimeError(f"缺少对照或合成证据：{source}")
+            copy_file(source, evidence_root / "对照与合成" / name)
+
+        (evidence_root / "自动测试完整输出.txt").write_text(
+            "\n".join(test_sections), encoding="utf-8"
+        )
+        baseline = {
+            "generated_at": now.isoformat(),
+            "git_branch": branch,
+            "git_head": head,
+            "working_tree_note": "包含项目负责人已确认的既有未提交工作；本包快照以打包时工作区文件为准。",
+            "git_status_short": git_status.splitlines(),
+            "source_file_sha256": source_hashes,
+            "official_runtime_asset_sha256": official_hashes,
+            "iphone17_pro_assets_unchanged_from_head": pro_hashes,
+            "uploaded": False,
+            "submitted_for_review": False,
+            "published": False,
+        }
+        write_json(evidence_root / "当前代码基线.json", baseline)
+
+        payload_before_manifest = sorted(
+            file.relative_to(package_root).as_posix()
+            for file in package_root.rglob("*")
+            if file.is_file()
+        )
+        manifest = {
+            "package_name": FINAL_ZIP.name,
+            "generated_at": now.isoformat(),
+            "status": {
+                "integrated_in_runtime": "iPhone 17 官方五色横竖 PNG、精确遮罩、预览与导出链路",
+                "plan_only": "微信发布分包或远程加载方案、取得许可后的发布合规方案",
+                "not_verified": "微信开发者工具、真机相册、线上云函数、发布授权",
+            },
+            "test_summary": {
+                "official_pngs": 10,
+                "derived_masks": 2,
+                "canvas_compositions": 144,
+                "page_flow_assertions": 56,
+                "crop_assertions": 27,
+                "regression_assertions": 423,
+            },
+            "payload_files": payload_before_manifest,
+        }
+        write_json(package_root / "文件清单.json", manifest)
+
+        checksum_entries = []
+        for file in sorted(package_root.rglob("*")):
+            if file.is_file() and file.name != "SHA256SUMS.txt":
+                checksum_entries.append(
+                    f"{sha256(file)}  {file.relative_to(package_root).as_posix()}"
+                )
+        (package_root / "SHA256SUMS.txt").write_text(
+            "\n".join(checksum_entries) + "\n", encoding="utf-8"
+        )
+
+        candidate = temp / FINAL_ZIP.name
+        with zipfile.ZipFile(candidate, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+            for file in sorted(package_root.rglob("*")):
+                if file.is_file():
+                    archive.write(file, file.relative_to(temp).as_posix())
+
+        verification = verify_candidate(candidate, source_hashes)
+
+        ROLLBACK_ZIPS.mkdir(parents=True, exist_ok=True)
+        previous_backup = None
+        if FINAL_ZIP.exists():
+            stamp = now.strftime("%Y%m%d-%H%M%S-%f")
+            previous_backup = ROLLBACK_ZIPS / f"{stamp}-固定包替换前.zip"
+            if previous_backup.exists():
+                raise RuntimeError("回滚包目标已存在；未执行替换")
+            shutil.copy2(FINAL_ZIP, previous_backup)
+            if sha256(previous_backup) != sha256(FINAL_ZIP):
+                raise RuntimeError("旧固定审阅包的回滚副本校验失败；未执行替换")
+        os.replace(candidate, FINAL_ZIP)
+
+    final_verification = {
+        "final_zip": str(FINAL_ZIP),
+        "final_sha256": sha256(FINAL_ZIP),
+        "final_bytes": FINAL_ZIP.stat().st_size,
+        "candidate_verification": verification,
+        "previous_fixed_package_backup": str(previous_backup) if previous_backup else None,
+    }
+    print(json.dumps(final_verification, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

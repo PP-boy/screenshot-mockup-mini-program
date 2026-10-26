@@ -1,0 +1,244 @@
+.crop-page {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #171719;
+  color: #FFFFFF;
+}
+
+.crop-nav {
+  flex: none;
+  background: #171719;
+}
+
+.crop-nav__bar {
+  position: relative;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.crop-nav__title {
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.crop-nav__back {
+  position: absolute;
+  left: 10px;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+
+.crop-nav__back::after,
+.crop-action::after,
+.crop-ratio::after {
+  border: 0;
+}
+
+.crop-nav__back-icon {
+  width: 12px;
+  height: 12px;
+  border-left: 2px solid #FFFFFF;
+  border-bottom: 2px solid #FFFFFF;
+  transform: rotate(45deg);
+}
+
+.crop-nav__count {
+  position: absolute;
+  right: 14px;
+  color: #A9A9AF;
+  font-size: 12px;
+}
+
+.crop-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 12px;
+}
+
+.crop-stage {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #0C0C0D;
+  touch-action: none;
+}
+
+.crop-checker,
+.crop-source,
+.crop-box {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.crop-checker {
+  background-color: #E7E7E5;
+  background-image:
+    linear-gradient(45deg, #D7D7D4 25%, transparent 25%),
+    linear-gradient(-45deg, #D7D7D4 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #D7D7D4 75%),
+    linear-gradient(-45deg, transparent 75%, #D7D7D4 75%);
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  background-size: 16px 16px;
+}
+
+.crop-source {
+  display: block;
+}
+
+.crop-box {
+  z-index: 4;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 0 0 2000px rgba(0, 0, 0, 0.62);
+}
+
+.crop-grid {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.4);
+  pointer-events: none;
+}
+
+.crop-grid--v {
+  top: 0;
+  bottom: 0;
+  width: 1rpx;
+}
+
+.crop-grid--h {
+  left: 0;
+  right: 0;
+  height: 1rpx;
+}
+
+.crop-grid--v1 { left: 33.333%; }
+.crop-grid--v2 { left: 66.666%; }
+.crop-grid--h1 { top: 33.333%; }
+.crop-grid--h2 { top: 66.666%; }
+
+.crop-handle {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+}
+
+.crop-handle::before,
+.crop-handle::after {
+  content: "";
+  position: absolute;
+  background: #FFFFFF;
+  border-radius: 2px;
+}
+
+.crop-handle::before {
+  width: 18px;
+  height: 4px;
+}
+
+.crop-handle::after {
+  width: 4px;
+  height: 18px;
+}
+
+.crop-handle--nw { left: -14px; top: -14px; }
+.crop-handle--ne { right: -14px; top: -14px; }
+.crop-handle--sw { left: -14px; bottom: -14px; }
+.crop-handle--se { right: -14px; bottom: -14px; }
+.crop-handle--nw::before,
+.crop-handle--sw::before { left: 12px; }
+.crop-handle--ne::before,
+.crop-handle--se::before { right: 12px; }
+.crop-handle--nw::after,
+.crop-handle--ne::after { top: 12px; }
+.crop-handle--sw::after,
+.crop-handle--se::after { bottom: 12px; }
+
+.crop-meta {
+  flex: none;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #A9A9AF;
+  font-size: 11px;
+}
+
+.crop-meta__size {
+  color: #D8D5FF;
+}
+
+.crop-ratios {
+  flex: none;
+  width: 100%;
+  height: 46px;
+  white-space: nowrap;
+}
+
+.crop-ratios__inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.crop-ratio {
+  flex: none;
+  min-width: 54px;
+  height: 36px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1rpx solid #3A3A3F;
+  border-radius: 999rpx;
+  background: #252528;
+  color: #BEBEC4;
+  font-size: 12px;
+  line-height: 36px;
+}
+
+.crop-ratio--active {
+  border-color: #8E80F7;
+  background: #786AF0;
+  color: #FFFFFF;
+}
+
+.crop-actions {
+  flex: none;
+  display: flex;
+  gap: 10px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  background: #171719;
+}
+
+.crop-action {
+  height: 48px;
+  margin: 0;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 48px;
+}
+
+.crop-action--reset {
+  flex: 0 0 34%;
+  border: 1rpx solid #3A3A3F;
+  background: #252528;
+  color: #E7E7EA;
+}
+
+.crop-action--confirm {
+  flex: 1;
+  background: linear-gradient(110deg, #6D61EE, #9178F4);
+  color: #FFFFFF;
+}

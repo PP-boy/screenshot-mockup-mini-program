@@ -1,0 +1,256 @@
+<view class="editor-page">
+  <view class="editor-nav" style="padding-top: {{statusBarHeight}}px;">
+    <view class="editor-nav__bar">
+      <button class="nav-back" bindtap="goBack" aria-label="返回">
+        <view class="nav-back__icon"></view>
+      </button>
+      <text class="editor-nav__title">{{images.length > 1 ? images.length + '张截图' : '编辑截图'}}</text>
+    </view>
+  </view>
+
+  <view class="editor-main">
+    <view class="preview-card">
+      <view wx:if="{{images.length > 1}}" class="preview-badge preview-badge--count">
+        {{currentIndex + 1}} / {{images.length}}
+      </view>
+      <view class="preview-badge preview-badge--transparent">透明背景</view>
+      <view class="preview-glow"></view>
+
+      <view
+        wx:if="{{currentImage && showRealFrame}}"
+        class="real-device real-device--{{orientation}} {{usesNativeOrientationAsset ? 'real-device--native-orientation' : ''}}"
+        style="{{currentDeviceStyle}}"
+      >
+        <view
+          class="real-device__screen"
+          style="{{currentScreenStyle}}; background-color: {{currentScreenBackgroundColor}};"
+        >
+          <image
+            class="real-device__content"
+            src="{{currentImage.tempFilePath}}"
+            mode="scaleToFill"
+            style="{{currentPreviewImageStyle}}"
+          ></image>
+        </view>
+        <image
+          class="real-device__frame"
+          src="{{currentFrameAsset}}"
+          mode="scaleToFill"
+          style="{{currentFrameStyle}}"
+        ></image>
+      </view>
+
+      <view wx:else class="preview-empty">
+        <button
+          class="preview-empty__button"
+          bindtap="addImages"
+          aria-label="添加截图"
+        >添加截图</button>
+        <text class="preview-empty__text">暂无截图，点击添加</text>
+      </view>
+    </view>
+
+    <view class="filmstrip-card">
+      <scroll-view class="filmstrip" scroll-x enhanced show-scrollbar="{{false}}">
+        <view class="filmstrip__inner">
+          <view
+            wx:for="{{images}}"
+            wx:key="id"
+            class="thumb {{index === currentIndex ? 'thumb--active' : ''}}"
+            data-index="{{index}}"
+            bindtap="switchImage"
+          >
+            <image class="thumb__image" src="{{item.tempFilePath}}" mode="aspectFit"></image>
+            <view wx:if="{{index === currentIndex}}" class="thumb__index">{{index + 1}}</view>
+            <view class="thumb__orientation">{{item.orientation === 'landscape' ? '横' : '竖'}}</view>
+            <view wx:if="{{item.cropActive}}" class="thumb__crop">裁</view>
+          </view>
+        </view>
+      </scroll-view>
+      <view class="filmstrip-divider"></view>
+      <view class="filmstrip-actions">
+        <view
+          class="filmstrip-action {{isChoosingMore ? 'filmstrip-action--disabled' : ''}}"
+          bindtap="addImages"
+          role="button"
+          aria-label="添加图片"
+        >
+          <text class="filmstrip-action__plus">＋</text>
+          <text class="filmstrip-action__text">{{images.length >= 9 ? '已满' : '添加'}}</text>
+        </view>
+        <view
+          wx:if="{{images.length}}"
+          class="filmstrip-action filmstrip-action--remove"
+          bindtap="removeCurrentImage"
+          hover-class="filmstrip-action--pressed"
+          hover-start-time="0"
+          hover-stay-time="80"
+          role="button"
+          aria-label="删除当前截图"
+        >
+          <view class="trash-icon">
+            <view class="trash-icon__handle"></view>
+            <view class="trash-icon__lid"></view>
+            <view class="trash-icon__body">
+              <view class="trash-icon__line trash-icon__line--left"></view>
+              <view class="trash-icon__line trash-icon__line--right"></view>
+            </view>
+          </view>
+          <text class="filmstrip-action__text">删除</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="control-panel">
+      <view class="tool-bar">
+        <button class="tool-button {{activeTool === 'model' ? 'tool-button--active' : ''}}" data-tool="model" bindtap="selectTool">
+          <view class="tool-icon tool-icon--model"></view>
+          <text>机型</text>
+        </button>
+        <button class="tool-button {{activeTool === 'color' ? 'tool-button--active' : ''}}" data-tool="color" bindtap="selectTool">
+          <view class="tool-icon tool-icon--color"></view>
+          <text>颜色</text>
+        </button>
+        <button class="tool-button {{activeTool === 'orientation' ? 'tool-button--active' : ''}}" data-tool="orientation" bindtap="selectTool">
+          <view class="tool-icon tool-icon--orientation"></view>
+          <text>方向</text>
+        </button>
+        <button class="tool-button {{activeTool === 'fit' ? 'tool-button--active' : ''}}" data-tool="fit" bindtap="selectTool">
+          <view class="tool-icon tool-icon--fit">↗</view>
+          <text>适配</text>
+        </button>
+      </view>
+
+      <view class="options-shell">
+        <view class="options-main">
+          <view
+            wx:if="{{activeTool === 'model'}}"
+            class="model-track"
+          >
+            <view class="model-track__inner">
+              <button
+                wx:for="{{models}}"
+                wx:key="id"
+                id="model-{{item.id}}"
+                class="model-card {{index === currentModelIndex ? 'model-card--active' : ''}}"
+                data-index="{{index}}"
+                bindtap="switchModel"
+              >
+                <view class="model-card__shape model-card__shape--iphone">
+                  <view class="model-card__island"></view>
+                </view>
+                <text class="model-card__name">{{item.shortName}}</text>
+                <text wx:if="{{item.recommended}}" class="model-card__recommended">推荐</text>
+              </button>
+            </view>
+          </view>
+
+          <scroll-view wx:elif="{{activeTool === 'color'}}" scroll-x class="color-scroll" show-scrollbar="{{false}}">
+          <view class="option-row option-row--colors">
+            <button
+              wx:for="{{colorOptions}}"
+              wx:key="id"
+              class="option-pill {{item.id === activeColorId ? 'option-pill--active' : ''}}"
+              data-color="{{item.id}}"
+              bindtap="switchColor"
+            >
+              <view class="color-dot" style="background: {{item.value}};"></view>
+              <text>{{item.name}}</text>
+            </button>
+          </view>
+          </scroll-view>
+
+          <view wx:elif="{{activeTool === 'orientation'}}" class="option-row">
+            <button
+              class="option-pill {{orientation === 'portrait' ? 'option-pill--active' : ''}}"
+              data-orientation="portrait"
+              bindtap="switchOrientation"
+            >竖屏</button>
+            <button
+              class="option-pill {{orientation === 'landscape' ? 'option-pill--active' : ''}}"
+              data-orientation="landscape"
+              bindtap="switchOrientation"
+            >横屏</button>
+            <button
+              wx:if="{{images.length > 1}}"
+              class="option-pill option-pill--secondary"
+              bindtap="applyCurrentOrientationToAll"
+            >应用到全部</button>
+          </view>
+
+          <view wx:else class="option-row">
+            <button
+              class="option-pill {{fitMode === 'cover' ? 'option-pill--active' : ''}}"
+              data-mode="cover"
+              bindtap="switchFitMode"
+            >铺满裁切</button>
+            <button
+              class="option-pill {{fitMode === 'contain' ? 'option-pill--active' : ''}}"
+              data-mode="contain"
+              bindtap="switchFitMode"
+            >完整留白</button>
+            <button
+              class="option-pill {{fitMode === 'safe' ? 'option-pill--active' : ''}}"
+              data-mode="safe"
+              bindtap="switchFitMode"
+            >避开顶部开孔</button>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view class="save-area">
+    <button
+      class="secondary-crop {{!images.length ? 'secondary-crop--disabled' : ''}}"
+      bindtap="openCropEditor"
+      disabled="{{!images.length || isSaving || isPreparingCrop}}"
+    >
+      {{isPreparingCrop ? '正在生成…' : (hasCurrentCrop ? '调整裁切' : '裁切成片')}}
+    </button>
+    <button
+      class="primary-save {{!images.length ? 'primary-save--disabled' : ''}}"
+      bindtap="saveCurrentImage"
+      disabled="{{!images.length || isSaving || isPreparingCrop}}"
+    >
+      {{isSaving ? '正在保存…' : (images.length > 1 ? '保存图片（当前 / 全部）' : '保存图片')}}
+    </button>
+  </view>
+
+  <view
+    wx:if="{{showSaveSuccessModal}}"
+    class="save-success-modal"
+    catchtap="noop"
+    catchtouchmove="noop"
+    aria-label="透明 PNG 已保存"
+  >
+    <view class="save-success-modal__mask"></view>
+    <view class="save-success-modal__card" catchtap="noop">
+      <view class="save-success-modal__icon" aria-hidden="true">
+        <text class="save-success-modal__check">✓</text>
+      </view>
+      <text class="save-success-modal__title">透明 PNG 已保存</text>
+      <text class="save-success-modal__prompt">微信发送时，记得勾选 <text class="save-success-modal__highlight">「原图」</text></text>
+      <text class="save-success-modal__hint">未勾选可能丢失透明背景</text>
+
+      <view class="save-success-steps">
+        <view class="save-success-step">
+          <view class="save-success-step__mark">1</view>
+          <text class="save-success-step__label">选择图片</text>
+        </view>
+        <text class="save-success-steps__arrow">→</text>
+        <view class="save-success-step save-success-step--original">
+          <view class="save-success-step__checkbox">✓</view>
+          <text class="save-success-step__label">勾选 <text class="save-success-modal__tag">「原图」</text></text>
+        </view>
+        <text class="save-success-steps__arrow">→</text>
+        <view class="save-success-step">
+          <view class="save-success-step__mark">3</view>
+          <text class="save-success-step__label">发送</text>
+        </view>
+      </view>
+
+      <button class="save-success-modal__button" bindtap="closeSaveSuccessModal">我知道了</button>
+    </view>
+  </view>
+</view>

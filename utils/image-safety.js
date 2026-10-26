@@ -1,0 +1,982 @@
+const SAFETY_STATUS_PASS = 'pass'
+const SAFETY_STATUS_BLOCKED = 'blocked'
+const SAFETY_STATUS_ERROR = 'error'
+const { getCloudEnvId } = require('./cloud-config')
+
+// The detection copy is deliberately conservative. The original image never
+// leaves the device; only these temporary JPEG files are uploaded.
+const DETECTION_MAX_WIDTH = 750
+const DETECTION_MAX_HEIGHT = 1334
+const DETECTION_MAX_BYTES = 1024 * 1024
+const DETECTION_SLICE_OVERLAP = 16
+const DETECTION_JPEG_QUALITIES = [0.82, 0.68, 0.54, 0.42, 0.32, 0.24]
+const PNG_SIGNATURE = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+const JPEG_SIGNATURE = [0xFF, 0xD8, 0xFF]
+
+function createRequestId() {
+  return `safety-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function getPathScheme(filePath, wxApi) {
+  if (typeof filePath !== 'string') {
+    return 'other'
+  }
+  if (/^https?:\/\/usr(?:\/|$)/i.test(filePath)) {
+    return 'http-usr'
+  }
+  if (/^https?:\/\/tmp(?:\/|$)/i.test(filePath)) {
+    return 'http-tmp'
+  }
+  if (/^wxfile:\/\//i.test(filePath)) {
+    if (/^wxfile:\/\/(?:usr|user)/i.test(filePath)) {
+      return 'user-data'
+    }
+    return 'wxfile'
+  }
+  const userDataPath = wxApi && wxApi.env && wxApi.env.USER_DATA_PATH
+  if (typeof userDataPath === 'string' && userDataPath && filePath.indexOf(userDataPath) === 0) {
+    return 'user-data'
+  }
+  return 'other'
+}
+
+function sanitizeLogValue(value) {
+  if (value === undefined || value === null) {
+    return ''
+  }
+  return String(value)
+    .replace(/(?:https?:\/\/|wxfile:\/\/|file:\/\/)[^\s,;)}]+/gi, '[path]')
+    .replace(/(?:^|\s)(\/[^\s,;)}]+)/g, '$1[path]')
+}
+
+function getErrorLogDetails(error) {
+  return {
+    errMsg: sanitizeLogValue(error && (error.errMsg || error.message)),
+    errCode: error && (error.errCode !== undefined ? error.errCode : error.code)
+  }
+}
+
+function createSafetyDiagnostics(imageIndex, wxApi, requestId = createRequestId()) {
+  const startedAt = Date.now()
+  const diagnostics = {
+    requestId,
+    imageIndex,
+    lastCompletedStage: 'none',
+    log(stage, details = {}) {
+      console.log('[safety]', Object.assign({
+        requestId,
+        imageIndex,
+        partIndex: details.partIndex === undefined ? -1 : details.partIndex,
+        stage,
+        elapsedMs: Date.now() - startedAt
+      }, details))
+    },
+    complete(stage, details = {}) {
+      diagnostics.lastCompletedStage = stage
+      diagnostics.log(stage, details)
+    },
+    fail(error, details = {}) {
+      const errorDetails = getErrorLogDetails(error)
+      console.error('[safety]', Object.assign({
+        requestId,
+        imageIndex,
+        partIndex: details.partIndex === undefined ? -1 : details.partIndex,
+        stage: 'safety:fail',
+        elapsedMs: Date.now() - startedAt,
+        lastCompletedStage: diagnostics.lastCompletedStage
+      }, errorDetails, details))
+    },
+    pathScheme(filePath) {
+      return getPathScheme(filePath, wxApi)
+    }
+  }
+  return diagnostics
+}
+
+function getWxApi(wxApi) {
+  if (wxApi) {
+    return wxApi
+  }
+  return typeof wx !== 'undefined' ? wx : null
+}
+
+function createSafetyError(code, message, details = {}) {
+  const error = new Error(message || 'image-safety-check-failed')
+  error.code = code
+  error.details = details
+  return error
+}
+
+function getSafetyFailureMessage(error) {
+  return error && error.code === 'image-safety-blocked'
+    ? '图片内容未通过安全检测，请更换图片后重试。请勿上传违规内容。'
+    : '图片检测暂时失败，请检查网络后重试。'
+}
+
+function normalizeSafetyResult(response) {
+  const result = response && response.result
+    ? response.result
+    : response
+  if (!result || typeof result !== 'object') {
+    return { status: SAFETY_STATUS_ERROR }
+  }
+
+  if (
+    result.decision === SAFETY_STATUS_BLOCKED ||
+    result.decision === 'review' ||
+    result.decision === 'risky' ||
+    Number(result.errCode) === 87014
+  ) {
+    return { status: SAFETY_STATUS_BLOCKED }
+  }
+  if (result.decision) {
+    return { status: result.decision === SAFETY_STATUS_PASS ? SAFETY_STATUS_PASS : SAFETY_STATUS_ERROR }
+  }
+  if (result.errCode !== null && result.errCode !== undefined && result.errCode !== '' && Number(result.errCode) === 0) {
+    return { status: SAFETY_STATUS_PASS }
+  }
+  return { status: SAFETY_STATUS_ERROR }
+}
+
+function invokeMethod(api, methodName, options) {
+  return new Promise((resolve, reject) => {
+    if (!api || typeof api[methodName] !== 'function') {
+      reject(createSafetyError('image-safety-unavailable', 'api-unavailable'))
+      return
+    }
+
+    let settled = false
+    const resolveOnce = (value) => {
+      if (!settled) {
+        settled = true
+        resolve(value)
+      }
+    }
+    const rejectOnce = (error) => {
+      if (!settled) {
+        settled = true
+        reject(error)
+      }
+    }
+
+    try {
+      const request = Object.assign({}, options, {
+        success: resolveOnce,
+        fail: rejectOnce
+      })
+      const returnValue = api[methodName](request)
+      if (returnValue && typeof returnValue.then === 'function') {
+        returnValue.then(resolveOnce, rejectOnce)
+      }
+    } catch (error) {
+      rejectOnce(error)
+    }
+  })
+}
+
+function getImageContentType(image) {
+  const declaredType = image && image.fileType
+  if (typeof declaredType === 'string' && declaredType.indexOf('image/') === 0) {
+    return declaredType
+  }
+  if (typeof declaredType === 'string') {
+    const normalizedType = declaredType.toLowerCase()
+    if (normalizedType === 'png') return 'image/png'
+    if (normalizedType === 'webp') return 'image/webp'
+    if (normalizedType === 'gif') return 'image/gif'
+    if (normalizedType === 'bmp') return 'image/bmp'
+    if (normalizedType === 'jpg' || normalizedType === 'jpeg') return 'image/jpeg'
+  }
+
+  const filePath = image && image.tempFilePath
+  const match = typeof filePath === 'string'
+    ? filePath.match(/\.([a-z0-9]+)(?:\?.*)?$/i)
+    : null
+  const extension = match ? match[1].toLowerCase() : ''
+  if (extension === 'png') return 'image/png'
+  if (extension === 'webp') return 'image/webp'
+  if (extension === 'gif') return 'image/gif'
+  if (extension === 'bmp') return 'image/bmp'
+  return 'image/jpeg'
+}
+
+function getCloudPath(image, index, partIndex = 0) {
+  const extension = getImageContentType(image).split('/')[1] || 'jpeg'
+  const suffix = Math.random().toString(36).slice(2, 10)
+  return `content-safety/${Date.now()}-${index}-${partIndex}-${suffix}.${extension}`
+}
+
+function isPositiveNumber(value) {
+  return Number.isFinite(Number(value)) && Number(value) > 0
+}
+
+function roundDimension(value) {
+  return Math.max(1, Math.round(Number(value)))
+}
+
+/**
+ * Build a loss-limited but content-preserving detection plan. Width is scaled
+ * only when necessary, then a tall image is split vertically with a small
+ * overlap so no content falls between two safety checks.
+ */
+function getDetectionPlan(width, height) {
+  if (!isPositiveNumber(width) || !isPositiveNumber(height)) {
+    throw createSafetyError('image-safety-preprocess', 'image-dimensions-invalid')
+  }
+
+  const sourceWidth = Number(width)
+  const sourceHeight = Number(height)
+  const scale = sourceWidth > DETECTION_MAX_WIDTH
+    ? DETECTION_MAX_WIDTH / sourceWidth
+    : 1
+  const scaledWidth = roundDimension(sourceWidth * scale)
+  const scaledHeight = roundDimension(sourceHeight * scale)
+
+  if (scaledHeight <= DETECTION_MAX_HEIGHT) {
+    return [{
+      index: 0,
+      sourceX: 0,
+      sourceY: 0,
+      sourceWidth,
+      sourceHeight,
+      width: scaledWidth,
+      height: scaledHeight,
+      scale
+    }]
+  }
+
+  const overlap = Math.min(DETECTION_SLICE_OVERLAP, DETECTION_MAX_HEIGHT - 1)
+  const step = DETECTION_MAX_HEIGHT - overlap
+  const slices = []
+  let scaledY = 0
+  while (scaledY < scaledHeight) {
+    const y = Math.min(scaledY, scaledHeight - DETECTION_MAX_HEIGHT)
+    const heightInPixels = Math.min(DETECTION_MAX_HEIGHT, scaledHeight - y)
+    const sourceY = Math.max(0, Math.floor(y / scale))
+    const sourceBottom = y + heightInPixels >= scaledHeight
+      ? sourceHeight
+      : Math.min(sourceHeight, Math.ceil((y + heightInPixels) / scale))
+    const sourceSliceHeight = Math.max(1, sourceBottom - sourceY)
+
+    slices.push({
+      index: slices.length,
+      sourceX: 0,
+      sourceY,
+      sourceWidth,
+      sourceHeight: sourceSliceHeight,
+      width: scaledWidth,
+      height: heightInPixels,
+      scale,
+      scaledY: y
+    })
+
+    if (y + heightInPixels >= scaledHeight) {
+      break
+    }
+    scaledY = y + step
+  }
+  return slices
+}
+
+function normalizeBytes(data) {
+  if (!data) {
+    return null
+  }
+
+  const type = Object.prototype.toString.call(data)
+  if (
+    type === '[object ArrayBuffer]' ||
+    (typeof ArrayBuffer !== 'undefined' && data instanceof ArrayBuffer)
+  ) {
+    try {
+      return new Uint8Array(data)
+    } catch (error) {
+      return null
+    }
+  }
+
+  const isView = typeof ArrayBuffer !== 'undefined' && typeof ArrayBuffer.isView === 'function'
+    ? ArrayBuffer.isView(data)
+    : false
+  if (isView || (
+    data &&
+    data.buffer &&
+    Number.isFinite(Number(data.byteOffset)) &&
+    Number.isFinite(Number(data.byteLength))
+  )) {
+    try {
+      return new Uint8Array(
+        data.buffer,
+        Number(data.byteOffset) || 0,
+        Number(data.byteLength)
+      )
+    } catch (error) {
+      return null
+    }
+  }
+  return null
+}
+
+function getRuntimeDataType(value) {
+  if (value === null) return 'null'
+  if (value === undefined) return 'undefined'
+  return Object.prototype.toString.call(value).slice(8, -1)
+}
+
+function getSafeFieldKeys(value) {
+  if (!value || typeof value !== 'object') {
+    return []
+  }
+  return Object.keys(value).slice(0, 12)
+}
+
+function hasSignature(bytes, signature) {
+  if (!bytes || bytes.length < signature.length) {
+    return false
+  }
+  return signature.every((value, index) => bytes[index] === value)
+}
+
+function readFileBytes(wxApi, filePath, length = 16, diagnostics, partIndex = -1) {
+  const fileSystemManager = wxApi && typeof wxApi.getFileSystemManager === 'function'
+    ? wxApi.getFileSystemManager()
+    : null
+  if (!fileSystemManager || typeof fileSystemManager.readFile !== 'function') {
+    throw createSafetyError('image-safety-preprocess', 'detection-file-read-unavailable')
+  }
+
+  const parse = (result) => {
+    const rawData = result && Object.prototype.hasOwnProperty.call(result, 'data')
+      ? result.data
+      : result
+    const bytes = normalizeBytes(rawData)
+    if (!bytes || bytes.byteLength <= 0) {
+      throw createSafetyError('image-safety-preprocess', 'detection-file-data-invalid', {
+        dataType: getRuntimeDataType(rawData),
+        hasDataField: Boolean(result && Object.prototype.hasOwnProperty.call(result, 'data')),
+        fieldKeys: getSafeFieldKeys(result)
+      })
+    }
+    if (diagnostics) {
+      diagnostics.log('fileRead:success', {
+        partIndex,
+        dataType: getRuntimeDataType(rawData),
+        hasDataField: Boolean(result && Object.prototype.hasOwnProperty.call(result, 'data')),
+        byteLength: bytes.byteLength
+      })
+    }
+    return bytes
+  }
+  const parseFailure = (error) => {
+    const details = error && error.details ? error.details : {}
+    if (diagnostics) {
+      diagnostics.log('fileRead:fail', Object.assign({
+        partIndex,
+        dataType: details.dataType || 'unknown',
+        hasDataField: details.hasDataField === true,
+        fieldKeys: Array.isArray(details.fieldKeys) ? details.fieldKeys : []
+      }, getErrorLogDetails(error)))
+    }
+    return error
+  }
+  return invokeMethod(fileSystemManager, 'readFile', {
+    filePath,
+    position: 0,
+    length
+  }).then(parse).catch((error) => {
+    parseFailure(error)
+    return invokeMethod(fileSystemManager, 'readFile', {
+      filePath
+    }).then(parse).catch((retryError) => {
+      parseFailure(retryError)
+      throw retryError
+    })
+  })
+}
+
+function getFileSize(wxApi, filePath, diagnostics, partIndex = -1) {
+  const getSizeFromStat = () => {
+    const fileSystemManager = wxApi && typeof wxApi.getFileSystemManager === 'function'
+      ? wxApi.getFileSystemManager()
+      : null
+    if (!fileSystemManager || typeof fileSystemManager.stat !== 'function') {
+      return Promise.reject(createSafetyError(
+        'image-safety-preprocess',
+        'detection-file-size-unavailable'
+      ))
+    }
+    return invokeMethod(fileSystemManager, 'stat', { path: filePath }).then((result) => {
+      const size = Number(result && result.stats && result.stats.size)
+      if (!Number.isFinite(size) || size <= 0) {
+        throw createSafetyError('image-safety-preprocess', 'detection-file-size-invalid')
+      }
+      return size
+    })
+  }
+
+  const fileSystemManager = wxApi && typeof wxApi.getFileSystemManager === 'function'
+    ? wxApi.getFileSystemManager()
+    : null
+  if (fileSystemManager && typeof fileSystemManager.getFileInfo === 'function') {
+    return invokeMethod(fileSystemManager, 'getFileInfo', { filePath })
+      .then((result) => {
+        const rawSize = result && result.size !== undefined
+          ? result.size
+          : result && result.stats && result.stats.size
+        const size = Number(rawSize)
+        if (!Number.isFinite(size) || size <= 0) {
+          throw createSafetyError('image-safety-preprocess', 'detection-file-size-invalid')
+        }
+        if (diagnostics) {
+          diagnostics.log('fileInfo:success', {
+            partIndex,
+            fileSize: size,
+            fileSizeType: getRuntimeDataType(rawSize),
+            fieldKeys: getSafeFieldKeys(result)
+          })
+        }
+        return size
+      })
+      .catch((error) => {
+        if (diagnostics) {
+          diagnostics.log('fileInfo:fail', Object.assign({
+            partIndex,
+            fieldKeys: getSafeFieldKeys(error && error.details)
+          }, getErrorLogDetails(error)))
+        }
+        if (error && error.code === 'image-safety-preprocess' && error.message === 'detection-file-size-invalid') {
+          throw error
+        }
+        return getSizeFromStat()
+      })
+  }
+  return getSizeFromStat()
+}
+
+function unlinkLocalFile(wxApi, filePath) {
+  if (!filePath) {
+    return Promise.resolve()
+  }
+  const fileSystemManager = wxApi && typeof wxApi.getFileSystemManager === 'function'
+    ? wxApi.getFileSystemManager()
+    : null
+  if (!fileSystemManager || typeof fileSystemManager.unlink !== 'function') {
+    return Promise.resolve()
+  }
+  return invokeMethod(fileSystemManager, 'unlink', { filePath }).catch(() => undefined)
+}
+
+function cleanupDetectionFiles(wxApi, files, diagnostics) {
+  const paths = (files || [])
+    .map((file) => typeof file === 'string' ? file : file && file.tempFilePath)
+    .filter(Boolean)
+  if (diagnostics) {
+    diagnostics.log('localCleanup:start', { fileCount: paths.length })
+  }
+  const tasks = paths.map((filePath) => {
+    const fileSystemManager = wxApi && typeof wxApi.getFileSystemManager === 'function'
+      ? wxApi.getFileSystemManager()
+      : null
+    if (!fileSystemManager || typeof fileSystemManager.unlink !== 'function') {
+      return Promise.resolve(true)
+    }
+    return invokeMethod(fileSystemManager, 'unlink', { filePath })
+      .then(() => true)
+      .catch(() => false)
+  })
+  return Promise.all(tasks).then((results) => {
+    if (diagnostics) {
+      diagnostics.log(
+        results.every(Boolean) ? 'localCleanup:success' : 'localCleanup:fail',
+        { fileCount: paths.length }
+      )
+    }
+    return undefined
+  })
+}
+
+function getImageInfo(wxApi, image) {
+  if (isPositiveNumber(image && image.width) && isPositiveNumber(image && image.height)) {
+    return Promise.resolve({
+      width: Number(image.width),
+      height: Number(image.height)
+    })
+  }
+  if (!wxApi || typeof wxApi.getImageInfo !== 'function') {
+    return Promise.reject(createSafetyError('image-safety-preprocess', 'image-info-unavailable'))
+  }
+  return invokeMethod(wxApi, 'getImageInfo', { src: image.tempFilePath }).then((result) => {
+    const width = Number(result && result.width)
+    const height = Number(result && result.height)
+    if (!isPositiveNumber(width) || !isPositiveNumber(height)) {
+      throw createSafetyError('image-safety-preprocess', 'image-dimensions-invalid')
+    }
+    return { width, height }
+  })
+}
+
+function createDetectionCanvas(wxApi, width, height) {
+  if (!wxApi || typeof wxApi.createOffscreenCanvas !== 'function') {
+    throw createSafetyError('image-safety-preprocess', 'offscreen-canvas-unavailable')
+  }
+  const canvas = wxApi.createOffscreenCanvas({
+    type: '2d',
+    width,
+    height
+  })
+  if (!canvas || typeof canvas.getContext !== 'function' || typeof canvas.createImage !== 'function') {
+    throw createSafetyError('image-safety-preprocess', 'offscreen-canvas-unavailable')
+  }
+  return canvas
+}
+
+function loadCanvasImage(canvas, source, diagnostics) {
+  return new Promise((resolve, reject) => {
+    let image
+    try {
+      image = canvas.createImage()
+      image.onload = () => {
+        if (diagnostics) {
+          diagnostics.complete('canvasImage:onload')
+        }
+        resolve(image)
+      }
+      image.onerror = (error) => {
+        if (diagnostics) {
+          diagnostics.log('canvasImage:onerror', getErrorLogDetails(error))
+        }
+        reject(createSafetyError(
+          'image-safety-preprocess',
+          'detection-image-load-failed',
+          getErrorLogDetails(error)
+        ))
+      }
+      image.src = source
+    } catch (error) {
+      if (diagnostics) {
+        diagnostics.log('canvasImage:onerror', getErrorLogDetails(error))
+      }
+      reject(createSafetyError('image-safety-preprocess', 'detection-image-load-failed'))
+    }
+  })
+}
+
+function resetCanvasContext(context, width, height) {
+  if (context && typeof context.setTransform === 'function') {
+    context.setTransform(1, 0, 0, 1, 0, 0)
+  }
+  if (context) {
+    context.globalAlpha = 1
+    context.globalCompositeOperation = 'source-over'
+    context.clearRect(0, 0, width, height)
+  }
+}
+
+async function exportDetectionSlice(wxApi, canvas, image, slice, quality, diagnostics) {
+  const context = canvas.getContext('2d')
+  resetCanvasContext(context, slice.width, slice.height)
+  if (diagnostics) {
+    diagnostics.log('canvasExport:start', {
+      partIndex: slice.index,
+      width: slice.width,
+      height: slice.height
+    })
+  }
+  context.drawImage(
+    image,
+    slice.sourceX,
+    slice.sourceY,
+    slice.sourceWidth,
+    slice.sourceHeight,
+    0,
+    0,
+    slice.width,
+    slice.height
+  )
+
+  let result
+  try {
+    result = await invokeMethod(wxApi, 'canvasToTempFilePath', {
+      canvas,
+      x: 0,
+      y: 0,
+      width: slice.width,
+      height: slice.height,
+      destWidth: slice.width,
+      destHeight: slice.height,
+      fileType: 'jpg',
+      quality
+    })
+  } catch (error) {
+    if (diagnostics) {
+      diagnostics.log('canvasExport:fail', Object.assign({
+        partIndex: slice.index
+      }, getErrorLogDetails(error)))
+    }
+    throw error
+  }
+
+  const filePath = result && result.tempFilePath
+  if (!filePath) {
+    const error = createSafetyError('image-safety-preprocess', 'detection-file-path-missing')
+    if (diagnostics) {
+      diagnostics.log('canvasExport:fail', {
+        partIndex: slice.index,
+        errMsg: error.message,
+        errCode: error.code
+      })
+    }
+    throw error
+  }
+
+  if (diagnostics) {
+    diagnostics.complete('canvasExport:success', {
+      partIndex: slice.index,
+      width: slice.width,
+      height: slice.height,
+      pathScheme: diagnostics.pathScheme(filePath)
+    })
+    diagnostics.log('validate:start', {
+      partIndex: slice.index,
+      pathScheme: diagnostics.pathScheme(filePath)
+    })
+  }
+
+  try {
+    const size = await getFileSize(wxApi, filePath, diagnostics, slice.index)
+    if (size > DETECTION_MAX_BYTES) {
+      await unlinkLocalFile(wxApi, filePath)
+      throw createSafetyError(
+        'image-safety-detection-copy-too-large',
+        'detection-copy-too-large',
+        { size }
+      )
+    }
+
+    const header = await readFileBytes(wxApi, filePath, 8, diagnostics, slice.index)
+    if (hasSignature(header, PNG_SIGNATURE) || !hasSignature(header, JPEG_SIGNATURE)) {
+      await unlinkLocalFile(wxApi, filePath)
+      throw createSafetyError('image-safety-preprocess', 'detection-copy-format-invalid')
+    }
+
+    if (diagnostics) {
+      diagnostics.complete('validate:success', {
+        partIndex: slice.index,
+        fileSize: size,
+        pathScheme: diagnostics.pathScheme(filePath)
+      })
+    }
+
+    return {
+      tempFilePath: filePath,
+      fileType: 'jpg',
+      contentType: 'image/jpeg',
+      width: slice.width,
+      height: slice.height,
+      size,
+      sourceSlice: slice.index
+    }
+  } catch (error) {
+    if (diagnostics) {
+      diagnostics.log('validate:fail', Object.assign({
+        partIndex: slice.index,
+        pathScheme: diagnostics.pathScheme(filePath)
+      }, getErrorLogDetails(error)))
+    }
+    throw error
+  }
+}
+
+async function prepareDetectionCopies(image, options = {}) {
+  const wxApi = getWxApi(options.wxApi)
+  const diagnostics = options.diagnostics
+  const dimensions = await getImageInfo(wxApi, image)
+  const plan = getDetectionPlan(dimensions.width, dimensions.height)
+  if (diagnostics) {
+    diagnostics.log('preprocess:start', {
+      width: dimensions.width,
+      height: dimensions.height,
+      sliceCount: plan.length
+    })
+  }
+  const maxQualityAttempts = DETECTION_JPEG_QUALITIES.length
+  const createdFiles = []
+  let canvas = null
+  let sourceImage = null
+
+  try {
+    canvas = createDetectionCanvas(wxApi, plan[0].width, plan[0].height)
+    sourceImage = await loadCanvasImage(canvas, image.tempFilePath, diagnostics)
+
+    const copies = []
+    for (const slice of plan) {
+      let lastError = null
+      let copy = null
+      for (let attempt = 0; attempt < maxQualityAttempts; attempt += 1) {
+        try {
+          copy = await exportDetectionSlice(
+            wxApi,
+            canvas,
+            sourceImage,
+            slice,
+            DETECTION_JPEG_QUALITIES[attempt],
+            diagnostics
+          )
+          createdFiles.push(copy)
+          break
+        } catch (error) {
+          lastError = error
+          if (!error || error.code !== 'image-safety-detection-copy-too-large') {
+            throw error
+          }
+        }
+      }
+      if (!copy) {
+        throw lastError || createSafetyError(
+          'image-safety-preprocess',
+          'detection-copy-size-limit'
+        )
+      }
+      copies.push(copy)
+    }
+    return copies
+  } catch (error) {
+    await cleanupDetectionFiles(wxApi, createdFiles, diagnostics)
+    throw error
+  }
+}
+
+async function checkDetectionCopy(copy, imageIndex, partIndex, options = {}) {
+  const wxApi = getWxApi(options.wxApi)
+  const diagnostics = options.diagnostics
+  const cloud = wxApi && wxApi.cloud
+  if (
+    !cloud ||
+    typeof cloud.uploadFile !== 'function' ||
+    typeof cloud.callFunction !== 'function'
+  ) {
+    throw createSafetyError('image-safety-unavailable', 'cloud-safety-not-configured')
+  }
+
+  let fileID = ''
+  try {
+    if (diagnostics) {
+      const uploadDetails = {
+        partIndex,
+        pathScheme: diagnostics.pathScheme(copy && copy.tempFilePath)
+      }
+      if (copy && Number.isFinite(Number(copy.size))) {
+        uploadDetails.fileSize = Number(copy.size)
+      }
+      diagnostics.log('upload:start', uploadDetails)
+    }
+    let uploadResult
+    try {
+      uploadResult = await invokeMethod(cloud, 'uploadFile', {
+        cloudPath: getCloudPath(copy, imageIndex, partIndex),
+        filePath: copy.tempFilePath
+      })
+    } catch (error) {
+      if (diagnostics) {
+        diagnostics.log('upload:fail', Object.assign({ partIndex }, getErrorLogDetails(error)))
+      }
+      throw error
+    }
+    fileID = uploadResult && uploadResult.fileID
+    if (!fileID) {
+      throw createSafetyError('image-safety-error', 'safety-upload-missing-file-id')
+    }
+    if (diagnostics) {
+      diagnostics.complete('upload:success', {
+        partIndex,
+        fileIdPresent: Boolean(fileID)
+      })
+    }
+
+    if (diagnostics) {
+      diagnostics.log('callFunction:start', {
+        partIndex,
+        fileIdPresent: Boolean(fileID)
+      })
+    }
+    let checkResult
+    try {
+      checkResult = await invokeMethod(cloud, 'callFunction', {
+        name: 'checkImageSafety',
+        data: {
+          fileID,
+          source: 'detection-copy',
+          contentType: 'image/jpeg'
+        }
+      })
+    } catch (error) {
+      if (diagnostics) {
+        diagnostics.log('callFunction:fail', Object.assign({ partIndex }, getErrorLogDetails(error)))
+      }
+      throw error
+    }
+    if (diagnostics) {
+      diagnostics.complete('callFunction:success', {
+        partIndex,
+        fileIdPresent: Boolean(fileID)
+      })
+    }
+    const normalized = normalizeSafetyResult(checkResult)
+    if (normalized.status === SAFETY_STATUS_BLOCKED) {
+      throw createSafetyError('image-safety-blocked', 'image-safety-blocked', {
+        imageIndex,
+        partIndex
+      })
+    }
+    if (normalized.status !== SAFETY_STATUS_PASS) {
+      throw createSafetyError('image-safety-error', 'image-safety-result-unknown', {
+        imageIndex,
+        partIndex
+      })
+    }
+  } catch (error) {
+    if (error && error.code && error.code.indexOf('image-safety-') === 0) {
+      throw error
+    }
+    throw createSafetyError('image-safety-error', 'image-safety-request-failed', Object.assign({
+      imageIndex,
+      partIndex
+    }, getErrorLogDetails(error)))
+  } finally {
+    // The cloud function is the primary owner of cloud cleanup. This client
+    // delete is a best-effort fallback and never changes the user result.
+    if (fileID && cloud && typeof cloud.deleteFile === 'function') {
+      if (diagnostics) {
+        diagnostics.log('cloudDelete:start', {
+          partIndex,
+          fileIdPresent: true
+        })
+      }
+      let deleteSucceeded = false
+      try {
+        await invokeMethod(cloud, 'deleteFile', {
+          fileList: [fileID]
+        })
+        deleteSucceeded = true
+      } catch (error) {
+        if (diagnostics) {
+          diagnostics.log('cloudDelete:fail', Object.assign({
+            partIndex,
+            fileIdPresent: true
+          }, getErrorLogDetails(error)))
+        }
+        // Duplicate or unavailable deletion is intentionally ignored.
+      }
+      if (diagnostics && deleteSucceeded) {
+        diagnostics.log('cloudDelete:success', {
+          partIndex,
+          fileIdPresent: true
+        })
+      }
+    }
+  }
+}
+
+async function checkImageSafety(image, index = 0, options = {}) {
+  const wxApi = getWxApi(options.wxApi)
+  const diagnostics = options.diagnostics || createSafetyDiagnostics(index, wxApi)
+  diagnostics.log('safety:start')
+  if (!image || !image.tempFilePath) {
+    const error = createSafetyError('image-safety-invalid-image', 'image-path-missing')
+    diagnostics.fail(error)
+    throw error
+  }
+
+  const cloudEnvId = typeof options.cloudEnvId === 'string'
+    ? options.cloudEnvId.trim()
+    : getCloudEnvId()
+  if (!cloudEnvId) {
+    const error = createSafetyError(
+      'image-safety-unavailable',
+      'cloud-environment-not-configured'
+    )
+    diagnostics.fail(error)
+    throw error
+  }
+
+  const prepare = options.prepareDetectionCopies || prepareDetectionCopies
+  const cleanup = options.cleanupDetectionFiles || cleanupDetectionFiles
+  let detectionCopies = []
+  let result = null
+  let failure = null
+  try {
+    detectionCopies = await prepare(image, Object.assign({}, options, {
+      wxApi,
+      diagnostics,
+      imageIndex: index
+    }))
+    if (!Array.isArray(detectionCopies) || !detectionCopies.length) {
+      throw createSafetyError('image-safety-preprocess', 'detection-copy-empty')
+    }
+    diagnostics.complete('preprocess:success', { sliceCount: detectionCopies.length })
+
+    for (let partIndex = 0; partIndex < detectionCopies.length; partIndex += 1) {
+      await checkDetectionCopy(detectionCopies[partIndex], index, partIndex, Object.assign({}, options, {
+        wxApi,
+        diagnostics
+      }))
+    }
+
+    result = Object.assign({}, image, {
+      contentSafetyStatus: SAFETY_STATUS_PASS
+    })
+  } catch (error) {
+    failure = error
+  } finally {
+    try {
+      await cleanup(wxApi, detectionCopies, diagnostics)
+    } catch (error) {
+      // Local cleanup is best effort and never changes the safety decision.
+    }
+  }
+  if (failure) {
+    diagnostics.fail(failure, failure && failure.details)
+    throw failure
+  }
+  diagnostics.complete('safety:success', { sliceCount: detectionCopies.length })
+  return result
+}
+
+async function checkImagesSafety(images, options = {}) {
+  if (!Array.isArray(images) || !images.length) {
+    throw createSafetyError('image-safety-invalid-image', 'image-list-empty')
+  }
+
+  const checkedImages = []
+  for (let index = 0; index < images.length; index += 1) {
+    checkedImages.push(await checkImageSafety(images[index], index, options))
+  }
+  return checkedImages
+}
+
+function isImageSafetyPassed(image) {
+  return Boolean(image && image.contentSafetyStatus === SAFETY_STATUS_PASS)
+}
+
+module.exports = {
+  DETECTION_JPEG_QUALITIES,
+  DETECTION_MAX_BYTES,
+  DETECTION_MAX_HEIGHT,
+  DETECTION_MAX_WIDTH,
+  DETECTION_SLICE_OVERLAP,
+  SAFETY_STATUS_BLOCKED,
+  SAFETY_STATUS_ERROR,
+  SAFETY_STATUS_PASS,
+  checkImageSafety,
+  checkImagesSafety,
+  cleanupDetectionFiles,
+  createSafetyDiagnostics,
+  createSafetyError,
+  getCloudPath,
+  getDetectionPlan,
+  getImageContentType,
+  getSafetyFailureMessage,
+  isImageSafetyPassed,
+  normalizeSafetyResult,
+  prepareDetectionCopies
+}

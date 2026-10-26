@@ -1,0 +1,50 @@
+<view class="home-page">
+  <view class="custom-nav" style="padding-top: {{statusBarHeight}}px;">
+    <view class="custom-nav__title">艾酱截图出片</view>
+  </view>
+
+  <view class="home-main">
+    <view class="hero">
+      <text class="hero__title">让截图，更像一张作品</text>
+      <text class="hero__subtitle">iPhone 17 五色 · 17 Pro 三色 · 透明 PNG</text>
+    </view>
+
+    <button
+      class="showcase {{isChoosing ? 'showcase--loading' : ''}}"
+      bindtap="chooseScreenshots"
+      disabled="{{isChoosing}}"
+      hover-class="showcase--pressed"
+      aria-label="添加截图"
+    >
+      <view class="showcase__glow"></view>
+      <view class="showcase__device">
+        <view class="showcase__screen-action">
+          <view class="add-icon">
+            <view class="add-icon__horizontal"></view>
+            <view class="add-icon__vertical"></view>
+          </view>
+          <text class="showcase__action-title">{{isCheckingSafety ? '图片安全检测中…' : (isChoosing ? '正在打开相册' : '点击添加截图')}}</text>
+          <text class="showcase__action-hint">支持 1～9 张</text>
+        </view>
+        <image
+          class="showcase__frame"
+          src="/assets/device-frames/v1.0/transparent/iphone-17-pro-silver.png"
+          mode="aspectFit"
+        ></image>
+      </view>
+    </button>
+
+    <view class="home-footer">
+      <text class="privacy-note">检测副本临时上传，检测后发起删除；原图本机合成</text>
+      <text
+        class="guide-button"
+        bindtap="showGuide"
+        role="button"
+        aria-label="使用说明"
+      >使用说明</text>
+      <text class="footer-separator">·</text>
+      <text class="guide-button" bindtap="showPrivacyContract" role="button">隐私指引</text>
+    </view>
+  </view>
+
+</view>

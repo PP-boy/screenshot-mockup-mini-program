@@ -1,0 +1,91 @@
+<view class="crop-page">
+  <view class="crop-nav" style="padding-top: {{statusBarHeight}}px;">
+    <view class="crop-nav__bar">
+      <button class="crop-nav__back" bindtap="goBack" aria-label="取消裁切">
+        <view class="crop-nav__back-icon"></view>
+      </button>
+      <text class="crop-nav__title">裁切成片</text>
+      <text wx:if="{{imageNumberLabel}}" class="crop-nav__count">{{imageNumberLabel}}</text>
+    </view>
+  </view>
+
+  <view class="crop-main">
+    <view class="crop-stage" style="height: {{stageHeight}}px;">
+      <view class="crop-checker" style="{{imageStyle}}"></view>
+      <image
+        class="crop-source"
+        src="{{sourcePath}}"
+        mode="scaleToFill"
+        style="{{imageStyle}}"
+      ></image>
+
+      <view
+        class="crop-box"
+        style="{{cropStyle}}"
+        catchtouchstart="onCropTouchStart"
+        catchtouchmove="onCropTouchMove"
+        catchtouchend="onGestureEnd"
+        catchtouchcancel="onGestureEnd"
+      >
+        <view class="crop-grid crop-grid--v crop-grid--v1"></view>
+        <view class="crop-grid crop-grid--v crop-grid--v2"></view>
+        <view class="crop-grid crop-grid--h crop-grid--h1"></view>
+        <view class="crop-grid crop-grid--h crop-grid--h2"></view>
+        <view
+          class="crop-handle crop-handle--nw"
+          data-handle="nw"
+          catchtouchstart="onHandleTouchStart"
+          catchtouchmove="onHandleTouchMove"
+          catchtouchend="onGestureEnd"
+          catchtouchcancel="onGestureEnd"
+        ></view>
+        <view
+          class="crop-handle crop-handle--ne"
+          data-handle="ne"
+          catchtouchstart="onHandleTouchStart"
+          catchtouchmove="onHandleTouchMove"
+          catchtouchend="onGestureEnd"
+          catchtouchcancel="onGestureEnd"
+        ></view>
+        <view
+          class="crop-handle crop-handle--sw"
+          data-handle="sw"
+          catchtouchstart="onHandleTouchStart"
+          catchtouchmove="onHandleTouchMove"
+          catchtouchend="onGestureEnd"
+          catchtouchcancel="onGestureEnd"
+        ></view>
+        <view
+          class="crop-handle crop-handle--se"
+          data-handle="se"
+          catchtouchstart="onHandleTouchStart"
+          catchtouchmove="onHandleTouchMove"
+          catchtouchend="onGestureEnd"
+          catchtouchcancel="onGestureEnd"
+        ></view>
+      </view>
+    </view>
+
+    <view class="crop-meta">
+      <text>拖动裁切框，拖动四角调整范围</text>
+      <text class="crop-meta__size">{{outputSizeLabel}}</text>
+    </view>
+
+    <scroll-view class="crop-ratios" scroll-x show-scrollbar="{{false}}">
+      <view class="crop-ratios__inner">
+        <button
+          wx:for="{{ratioOptions}}"
+          wx:key="id"
+          class="crop-ratio {{activeRatioId === item.id ? 'crop-ratio--active' : ''}}"
+          data-ratio="{{item.id}}"
+          bindtap="selectRatio"
+        >{{item.label}}</button>
+      </view>
+    </scroll-view>
+  </view>
+
+  <view class="crop-actions">
+    <button class="crop-action crop-action--reset" bindtap="resetCrop">恢复原图</button>
+    <button class="crop-action crop-action--confirm" bindtap="confirmCrop">完成裁切</button>
+  </view>
+</view>
