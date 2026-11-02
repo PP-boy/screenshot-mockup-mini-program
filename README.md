@@ -20,9 +20,9 @@
 
 ## iPhone 17 官方素材说明
 
-运行代码引用 `assets/device-frames/v1.2/official/iphone-17/` 下的 Apple Design Resources 素材。由于该素材的再分发适用性尚未确认，相关 PNG 不提交到 GitHub。
+运行代码引用 `assets/device-frames/v1.2/official/iphone-17/` 下的 Apple Design Resources 官方 PNG。仓库现已包含五色竖版、横版共 10 张样机图，以及两张精确屏幕遮罩。
 
-本地运行 iPhone 17 标准版功能前，请将已合法取得的官方素材放入上述目录。所需文件名、尺寸和约束可在 `utils/iphone17-model.js`、`utils/device-frames.js` 与测试文件中核对。
+该仓库目前为私有仓库，素材仅用于当前内部测试。私有托管不等于获得 Apple 授权；在公开仓库、对外分发或推广前，需重新确认相应许可。素材路径、尺寸和约束可在 `utils/iphone17-model.js`、`utils/device-frames.js` 与测试文件中核对。
 
 ## 测试
 
@@ -33,7 +33,7 @@ node tests/iphone17-render.test.js
 node tests/v0.2.0-regression.test.js
 ```
 
-`iphone17-render.test.js` 需要本地已放置官方样机素材。
+`iphone17-render.test.js` 使用仓库中的官方样机素材。
 
 ## AI 工具协作
 
