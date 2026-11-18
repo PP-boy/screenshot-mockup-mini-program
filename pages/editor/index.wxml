@@ -18,7 +18,8 @@
 
       <view
         wx:if="{{currentImage && showRealFrame}}"
-        class="real-device real-device--{{orientation}}"
+        class="real-device real-device--{{orientation}} real-device--rotation-{{landscapeFrameRotation}} {{usesNativeOrientationAsset ? 'real-device--native-orientation' : ''}}"
+        style="{{currentDeviceStyle}}; {{currentCropPreviewStyle}}"
       >
         <view
           class="real-device__screen"
@@ -29,6 +30,7 @@
             src="{{currentImage.tempFilePath}}"
             mode="scaleToFill"
             style="{{currentPreviewImageStyle}}"
+            bindload="markPreviewShown"
           ></image>
         </view>
         <image
@@ -38,14 +40,8 @@
           style="{{currentFrameStyle}}"
         ></image>
       </view>
-
-      <view wx:else class="preview-empty">
-        <button
-          class="preview-empty__button"
-          bindtap="addImages"
-          aria-label="添加截图"
-        >添加截图</button>
-        <text class="preview-empty__text">暂无截图，点击添加</text>
+      <view wx:if="{{currentSafetyText}}" class="preview-safety preview-safety--{{currentSafetyState}}">
+        {{currentSafetyText}}
       </view>
     </view>
 
@@ -62,13 +58,17 @@
             <image class="thumb__image" src="{{item.tempFilePath}}" mode="aspectFit"></image>
             <view wx:if="{{index === currentIndex}}" class="thumb__index">{{index + 1}}</view>
             <view class="thumb__orientation">{{item.orientation === 'landscape' ? '横' : '竖'}}</view>
+            <view wx:if="{{item.cropActive}}" class="thumb__crop">裁</view>
+            <view wx:if="{{item.contentSafetyStatus === 'pending'}}" class="thumb__safety thumb__safety--pending">检</view>
+            <view wx:elif="{{item.contentSafetyStatus === 'blocked'}}" class="thumb__safety thumb__safety--blocked">!</view>
+            <view wx:elif="{{item.contentSafetyStatus === 'error'}}" class="thumb__safety thumb__safety--error">!</view>
           </view>
         </view>
       </scroll-view>
       <view class="filmstrip-divider"></view>
       <view class="filmstrip-actions">
         <view
-          class="filmstrip-action {{isChoosingMore ? 'filmstrip-action--disabled' : ''}}"
+          class="filmstrip-action {{isChoosingMore || isCheckingSafety ? 'filmstrip-action--disabled' : ''}}"
           bindtap="addImages"
           role="button"
           aria-label="添加图片"
@@ -96,6 +96,17 @@
           </view>
           <text class="filmstrip-action__text">删除</text>
         </view>
+      </view>
+    </view>
+
+    <view wx:if="{{isCheckingSafety}}" class="editor-safety-status" role="status" aria-live="polite">
+      <view class="editor-safety-status__spinner"></view>
+      <view class="editor-safety-status__content">
+        <view class="editor-safety-status__summary">
+          <text class="editor-safety-status__title">后台安全检测中</text>
+          <text class="editor-safety-status__progress">{{safetyProgressText}}</text>
+        </view>
+        <text class="editor-safety-status__stage">{{safetyStageText || '可继续编辑'}}</text>
       </view>
     </view>
 
@@ -143,7 +154,8 @@
             </view>
           </view>
 
-          <view wx:elif="{{activeTool === 'color'}}" class="option-row">
+          <scroll-view wx:elif="{{activeTool === 'color'}}" scroll-x class="color-scroll" show-scrollbar="{{false}}">
+          <view class="option-row option-row--colors">
             <button
               wx:for="{{colorOptions}}"
               wx:key="id"
@@ -155,6 +167,7 @@
               <text>{{item.name}}</text>
             </button>
           </view>
+          </scroll-view>
 
           <view wx:elif="{{activeTool === 'orientation'}}" class="option-row">
             <button
@@ -197,13 +210,19 @@
   </view>
 
   <view class="save-area">
-    <button
-      class="primary-save {{!images.length ? 'primary-save--disabled' : ''}}"
-      bindtap="saveCurrentImage"
-      disabled="{{!images.length || isSaving}}"
-    >
-      {{images.length > 1 ? '保存 ' + images.length + ' 张图片' : '保存图片'}}
-    </button>
+    <view class="save-actions">
+      <button
+        class="secondary-crop {{!images.length ? 'secondary-crop--disabled' : ''}}"
+        bindtap="openCropEditor"
+        disabled="{{!images.length || isSaving || isPreparingCrop}}"
+      ><text class="save-action__label">{{isPreparingCrop ? '正在生成…' : (hasCurrentCrop ? '调整裁切' : '裁切成片')}}</text></button>
+      <button
+        class="primary-save {{!images.length ? 'primary-save--disabled' : ''}}"
+        bindtap="saveCurrentImage"
+        disabled="{{!images.length || isSaving || isPreparingCrop}}"
+      ><text class="save-action__label">{{isSaving ? '正在保存…' : (saveSafetyText || (images.length > 1 ? '保存图片（当前 / 全部）' : '保存图片'))}}</text></button>
+    </view>
+    <text wx:if="{{saveSafetyText}}" class="save-safety-hint">{{saveSafetyText}}</text>
   </view>
 
   <view

@@ -1,6 +1,7 @@
 {
   "compileType": "miniprogram",
   "libVersion": "3.15.2",
+  "cloudfunctionRoot": "cloudfunctions/",
   "packOptions": {
     "ignore": [
       {
@@ -14,6 +15,22 @@
       {
         "value": "_review",
         "type": "folder"
+      },
+      {
+        "value": "回滚备份",
+        "type": "folder"
+      },
+      {
+        "value": "assets/device-frames/v1.1",
+        "type": "folder"
+      },
+      {
+        "value": "assets/device-frames/v1.2/official/iphone-17",
+        "type": "folder"
+      },
+      {
+        "value": "截图出片_最新审阅包.zip",
+        "type": "file"
       }
     ],
     "include": []

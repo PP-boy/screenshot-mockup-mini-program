@@ -3,6 +3,7 @@ const {
   getAvailableModels,
   getDefaultColorByModel,
   getFrameConfig,
+  getPreviewDeviceStyle,
   getPreviewFrameStyle,
   getPreviewScreenStyle
 } = require('../../utils/device-frames')
@@ -35,9 +36,24 @@ const {
   updateImageAtIndex
 } = require('../../utils/image-settings')
 const {
+  createCropSignature,
+  getCropSettingForSignature,
+  getPreviewCropStyle,
+  isCropSettingActive,
+  resolveCropExportRect
+} = require('../../utils/crop-settings')
+const {
   enablePageShare,
   getEditorShareAppMessage
 } = require('../../utils/share')
+const {
+  checkImagesSafetyIndividually,
+  getImageSafetyState,
+  getSafetyFailureMessage,
+  isImageSafetyPassed
+} = require('../../utils/image-safety')
+const { requirePrivacyConsent, isPrivacyError, showPrivacyError } = require('../../utils/privacy')
+const { getIphone17EditorRoute } = require('../../utils/iphone17-editor-routes')
 
 const SAVE_SUCCESS_NOTICE_STORAGE_KEY = 'screenshot_shell.save_success_original_read_v1'
 const MODELS = getAvailableModels()
@@ -47,9 +63,50 @@ const DEFAULT_COLOR_ID = DEFAULT_COLOR_BY_MODEL[DEFAULT_MODEL.id]
 const DEFAULT_COLOR = DEFAULT_MODEL.colors.find((color) => (
   color.id === DEFAULT_COLOR_ID
 )) || DEFAULT_MODEL.colors[0]
-const DEFAULT_FRAME_CONFIG = getFrameConfig(DEFAULT_MODEL.id, DEFAULT_COLOR.id)
+const DEFAULT_FRAME_CONFIG = getFrameConfig(
+  DEFAULT_MODEL.id,
+  DEFAULT_COLOR.id,
+  'portrait'
+)
 
-Page({
+function getFrameViewState(modelId, colorId, orientation) {
+  const frameConfig = getFrameConfig(modelId, colorId, orientation)
+  const currentFrameAsset = frameConfig ? frameConfig.asset : ''
+  return {
+    frameConfig,
+    viewData: {
+      showRealFrame: Boolean(frameConfig && currentFrameAsset),
+      currentFrameAsset,
+      usesNativeOrientationAsset: Boolean(
+        frameConfig && frameConfig.orientationNative
+      ),
+      landscapeFrameRotation: frameConfig && !frameConfig.orientationNative &&
+        frameConfig.orientation === 'landscape'
+        ? frameConfig.sourceRotation
+        : 'none',
+      currentDeviceStyle: getPreviewDeviceStyle(frameConfig),
+      currentFrameStyle: getPreviewFrameStyle(frameConfig),
+      currentScreenStyle: getPreviewScreenStyle(frameConfig)
+    }
+  }
+}
+
+function isDevelopmentEnvironment() {
+  try {
+    const account = wx.getAccountInfoSync && wx.getAccountInfoSync()
+    return Boolean(account && account.miniProgram && account.miniProgram.envVersion === 'develop')
+  } catch (error) {
+    return false
+  }
+}
+
+function createEditorPage(options = {}) {
+  const fixedIphone17ColorId = options.iphone17ColorId || 'black'
+  const initialColorByModel = Object.assign({}, DEFAULT_COLOR_BY_MODEL, {
+    'iphone-17': fixedIphone17ColorId
+  })
+
+  Page({
   data: {
     statusBarHeight: 20,
     images: [],
@@ -60,19 +117,30 @@ Page({
     currentModelIndex: 0,
     colorOptions: DEFAULT_MODEL.colors,
     activeColorId: DEFAULT_COLOR.id,
-    selectedColorByModel: DEFAULT_COLOR_BY_MODEL,
+    selectedColorByModel: initialColorByModel,
     orientation: 'portrait',
     fitMode: 'cover',
     activeTool: 'model',
     showRealFrame: true,
-    currentFrameAsset: DEFAULT_COLOR.asset,
+    currentFrameAsset: DEFAULT_FRAME_CONFIG.asset,
+    usesNativeOrientationAsset: Boolean(DEFAULT_FRAME_CONFIG.orientationNative),
     currentFrameStyle: getPreviewFrameStyle(DEFAULT_FRAME_CONFIG),
+    currentDeviceStyle: getPreviewDeviceStyle(DEFAULT_FRAME_CONFIG),
     currentScreenStyle: getPreviewScreenStyle(DEFAULT_FRAME_CONFIG),
     currentPreviewImageStyle: '',
+    currentCropPreviewStyle: '',
     currentScreenBackgroundColor: 'transparent',
     isLongScreenshot: false,
     isChoosingMore: false,
+    isCheckingSafety: false,
+    safetyProgressText: '',
+    safetyStageText: '',
+    currentSafetyState: 'pending',
+    currentSafetyText: '',
+    saveSafetyText: '',
+    isPreparingCrop: false,
     isSaving: false,
+    hasCurrentCrop: false,
     showSaveSuccessModal: false
   },
 
@@ -89,7 +157,12 @@ Page({
       // Older base libraries use the safe default height above.
     }
 
-    this.refreshImages()
+    this.subscribeSafetyUpdates()
+    this.refreshImages(this.restoreEditorSession())
+    this.updateSafetyPresentation(
+      app.globalData.selectedImages || [],
+      app.globalData.imageSafetyProgress
+    )
   },
 
   loadSaveSuccessNoticeState() {
@@ -105,6 +178,11 @@ Page({
   },
 
   onUnload() {
+    if (typeof this.unsubscribeSafetyUpdates === 'function') {
+      this.unsubscribeSafetyUpdates()
+      this.unsubscribeSafetyUpdates = null
+    }
+    this.previewRequestId = (this.previewRequestId || 0) + 1
     this.exportCanvas = null
     this.landscapeExportCanvas = null
     this.previewSampleCanvas = null
@@ -112,6 +190,7 @@ Page({
   },
 
   onShow() {
+    this.consumeCropResult()
     if (this.data.images.length) {
       this.refreshImages(this.data.currentIndex)
     }
@@ -121,10 +200,176 @@ Page({
     return getEditorShareAppMessage()
   },
 
+  restoreEditorSession() {
+    const session = app.globalData.editorSession
+    if (
+      !session ||
+      session.modelId !== 'iphone-17' ||
+      session.colorId !== fixedIphone17ColorId
+    ) {
+      return 0
+    }
+
+    app.globalData.editorSession = null
+    const currentModelIndex = MODELS.findIndex((model) => model.id === 'iphone-17')
+    const currentModel = MODELS[currentModelIndex]
+    if (!currentModel) return 0
+    const selectedColorByModel = Object.assign({}, initialColorByModel, session.selectedColorByModel || {}, {
+      'iphone-17': fixedIphone17ColorId
+    })
+    const frameView = getFrameViewState(
+      currentModel.id,
+      fixedIphone17ColorId,
+      session.orientation === 'landscape' ? 'landscape' : 'portrait'
+    )
+    this.setData(Object.assign({
+      currentModel,
+      currentModelIndex,
+      colorOptions: currentModel.colors,
+      activeColorId: fixedIphone17ColorId,
+      selectedColorByModel,
+      activeTool: session.activeTool || 'color'
+    }, frameView.viewData))
+    return Number.isInteger(session.currentIndex) ? session.currentIndex : 0
+  },
+
   refreshImages(preferredIndex = 0) {
     const images = normalizeImageList(app.globalData.selectedImages || [])
     app.globalData.selectedImages = images
     this.setCurrentImageState(images, preferredIndex)
+    this.updateSafetyPresentation(images, app.globalData.imageSafetyProgress)
+  },
+
+  subscribeSafetyUpdates() {
+    if (typeof app.subscribeImageSafetyUpdates !== 'function') return
+    this.unsubscribeSafetyUpdates = app.subscribeImageSafetyUpdates((update) => {
+      this.handleSafetyUpdate(update)
+    })
+  },
+
+  handleSafetyUpdate(update = {}) {
+    const currentImageId = this.data.currentImage && this.data.currentImage.id
+    const images = normalizeImageList(update.images || app.globalData.selectedImages || [])
+    const currentIndex = Math.max(0, images.findIndex((image) => image.id === currentImageId))
+    if (images.length) {
+      this.setCurrentImageState(images, currentIndex)
+    }
+    this.updateSafetyPresentation(images, update.progress || app.globalData.imageSafetyProgress)
+    if (update.type === 'image-result' && update.result && update.result.error) {
+      wx.showToast({
+        title: getSafetyFailureMessage(update.result.error),
+        icon: 'none',
+        duration: 2600
+      })
+    }
+    this.resumePendingSaveIfReady()
+  },
+
+  updateSafetyPresentation(images = this.data.images, progress = null) {
+    const normalizedImages = images || []
+    const pendingCount = normalizedImages.filter((image) => (
+      getImageSafetyState(image) === 'pending'
+    )).length
+    const passedCount = normalizedImages.filter(isImageSafetyPassed).length
+    const hasCurrentImage = Boolean(this.data.currentImage)
+    const currentState = hasCurrentImage
+      ? getImageSafetyState(this.data.currentImage)
+      : 'pending'
+    const currentSafetyText = hasCurrentImage && currentState === 'pending'
+      ? '安全检测中，可继续编辑'
+      : hasCurrentImage && currentState === 'blocked'
+        ? '该图片未通过安全检测，不能导出'
+        : hasCurrentImage && currentState === 'error'
+          ? '该图片检测失败，不能导出；可删除后重选'
+          : ''
+    const stageText = this.getAddSafetyStageText(progress || {})
+    this.setData({
+      isCheckingSafety: pendingCount > 0,
+      safetyProgressText: pendingCount > 0
+        ? `已通过 ${passedCount}/${normalizedImages.length} 张`
+        : '',
+      safetyStageText: pendingCount > 0 ? stageText : '',
+      currentSafetyState: currentState,
+      currentSafetyText
+    })
+  },
+
+  publishSafetyUpdate(update) {
+    if (typeof app.publishImageSafetyUpdate === 'function') {
+      app.publishImageSafetyUpdate(update)
+    }
+  },
+
+  updateGlobalSafetyImage(image) {
+    const images = replaceImageById(app.globalData.selectedImages || [], image)
+    app.globalData.selectedImages = images
+    return images
+  },
+
+  getCropSignature(image, modelId, colorId) {
+    const settings = getImageExportSettings(image || {})
+    return createCropSignature({
+      modelId: modelId || this.data.currentModel.id,
+      colorId: colorId || this.data.activeColorId,
+      orientation: settings.orientation,
+      fitMode: settings.fitMode
+    })
+  },
+
+  getCropSettingOptions(image, modelId, colorId) {
+    const settings = getImageExportSettings(image || {})
+    const frameConfig = getFrameConfig(
+      modelId || this.data.currentModel.id,
+      colorId || this.data.activeColorId,
+      settings.orientation
+    )
+    return {
+      sourceRotation: frameConfig && frameConfig.sourceRotation
+    }
+  },
+
+  decorateCropStates(images, modelId, colorId) {
+    return (images || []).map((image) => Object.assign({}, image, {
+      cropActive: isCropSettingActive(
+        image && image.cropSetting,
+        this.getCropSignature(image, modelId, colorId),
+        this.getCropSettingOptions(image, modelId, colorId)
+      )
+    }))
+  },
+
+  consumeCropResult() {
+    const result = app.globalData.cropResult
+    if (!result) return
+    app.globalData.cropResult = null
+
+    if (!result.cancelled && result.imageId) {
+      const images = normalizeImageList(app.globalData.selectedImages || [])
+      const index = images.findIndex((image) => image.id === result.imageId)
+      if (index !== -1) {
+        const nextImages = updateImageAtIndex(images, index, {
+          cropSetting: result.cropSetting || null
+        })
+        app.globalData.selectedImages = nextImages
+      }
+    }
+
+    this.removeTemporaryFile(result.sourcePath)
+  },
+
+  removeTemporaryFile(filePath) {
+    if (!filePath || !wx.getFileSystemManager) return
+    if (Array.isArray(this.exportTempFiles)) {
+      this.exportTempFiles = this.exportTempFiles.filter((path) => path !== filePath)
+    }
+    try {
+      wx.getFileSystemManager().unlink({
+        filePath,
+        fail: () => {}
+      })
+    } catch (error) {
+      // Temporary files are also reclaimed by WeChat; cleanup failure is non-blocking.
+    }
   },
 
   setCurrentImageState(images, preferredIndex = 0) {
@@ -134,23 +379,37 @@ Page({
         currentIndex: 0,
         currentImage: null,
         currentPreviewImageStyle: '',
+        currentCropPreviewStyle: '',
         currentScreenBackgroundColor: 'transparent',
-        isLongScreenshot: false
+        isLongScreenshot: false,
+        hasCurrentCrop: false
       })
       return
     }
 
     const currentIndex = Math.min(preferredIndex, images.length - 1)
-    const currentImage = normalizeImageRecord(images[currentIndex])
-    this.setData({
-      images,
+    const decoratedImages = this.decorateCropStates(
+      normalizeImageList(images),
+      this.data.currentModel.id,
+      this.data.activeColorId
+    )
+    const currentImage = normalizeImageRecord(decoratedImages[currentIndex])
+    const orientation = currentImage.orientation || 'portrait'
+    const frameView = getFrameViewState(
+      this.data.currentModel.id,
+      this.data.activeColorId,
+      orientation
+    )
+    this.setData(Object.assign({
+      images: decoratedImages,
       currentIndex,
       currentImage,
-      orientation: currentImage.orientation || 'portrait',
-      fitMode: currentImage.fitMode || FIT_MODE_COVER
-    }, () => {
+      orientation,
+      fitMode: currentImage.fitMode || FIT_MODE_COVER,
+      hasCurrentCrop: Boolean(currentImage.cropActive)
+    }, frameView.viewData), () => {
       this.updateCurrentPreview()
-      this.resolvePendingImageSettings(images, currentImage.id)
+      this.resolvePendingImageSettings(decoratedImages, currentImage.id)
     })
   },
 
@@ -180,6 +439,7 @@ Page({
       nextImages = replaceImageById(nextImages, mergedImage)
     })
 
+    nextImages = this.decorateCropStates(nextImages)
     const currentImage = nextImages[this.data.currentIndex]
     if (!currentImage) {
       return
@@ -194,7 +454,8 @@ Page({
       images: nextImages,
       currentImage,
       orientation: currentSettings.orientation,
-      fitMode: currentSettings.fitMode
+      fitMode: currentSettings.fitMode,
+      hasCurrentCrop: Boolean(currentImage.cropActive)
     }, () => {
       if (currentWasResolved) {
         this.updateCurrentPreview()
@@ -246,17 +507,18 @@ Page({
   },
 
   async updateCurrentPreview() {
+    const requestId = (this.previewRequestId || 0) + 1
+    this.previewRequestId = requestId
     const currentImage = this.data.currentImage
     const currentImageId = currentImage && currentImage.id
     const currentModelId = this.data.currentModel.id
     const activeColorId = this.data.activeColorId
-    const frameConfig = getFrameConfig(
-      currentModelId,
-      activeColorId
-    )
-    if (!currentImage || !frameConfig) {
+    // 切图或切换机型时，不能让上一张图的裁切边界短暂套在当前预览上。
+    this.setData({ currentCropPreviewStyle: '' })
+    if (!currentImage) {
       this.setData({
         currentPreviewImageStyle: '',
+        currentCropPreviewStyle: '',
         currentScreenBackgroundColor: 'transparent',
         isLongScreenshot: false
       })
@@ -265,6 +527,7 @@ Page({
 
     const resolvedImage = await this.ensureImageDimensions(currentImage)
     if (
+      this.previewRequestId !== requestId ||
       !this.data.currentImage ||
       this.data.currentImage.id !== currentImageId
     ) {
@@ -275,23 +538,33 @@ Page({
       this.data.currentImage,
       resolvedImage
     )
-    const images = replaceImageById(this.data.images, image)
+    const images = this.decorateCropStates(
+      replaceImageById(this.data.images, image)
+    )
     const currentIndex = images.findIndex((item) => item.id === image.id)
     const imageSettings = getImageExportSettings(image)
     const orientation = imageSettings.orientation
     const fitMode = imageSettings.fitMode
+    const frameView = getFrameViewState(
+      currentModelId,
+      activeColorId,
+      orientation
+    )
+    const frameConfig = frameView.frameConfig
     app.globalData.selectedImages = images
-    this.setData({
+    this.setData(Object.assign({
       images,
       currentIndex,
       currentImage: image,
       orientation,
-      fitMode
-    })
+      fitMode,
+      hasCurrentCrop: Boolean(images[currentIndex] && images[currentIndex].cropActive)
+    }, frameView.viewData))
 
-    if (!image.width || !image.height) {
+    if (!image.width || !image.height || !frameConfig) {
       this.setData({
         currentPreviewImageStyle: '',
+        currentCropPreviewStyle: '',
         currentScreenBackgroundColor: 'transparent',
         isLongScreenshot: false
       })
@@ -324,6 +597,7 @@ Page({
     }
 
     if (
+      this.previewRequestId !== requestId ||
       !this.data.currentImage ||
       this.data.currentImage.id !== image.id ||
       this.data.currentModel.id !== currentModelId ||
@@ -342,6 +616,11 @@ Page({
           rotation: compositionLayout.previewRotation
         }
       ),
+      currentCropPreviewStyle: getPreviewCropStyle(
+        image.cropSetting,
+        this.getCropSignature(image, currentModelId, activeColorId),
+        frameConfig
+      ),
       currentScreenBackgroundColor: backgroundColor,
       isLongScreenshot: compositionLayout.isLongScreenshot
     })
@@ -356,6 +635,17 @@ Page({
         title: '长截图将按手机屏幕比例裁切展示',
         icon: 'none',
         duration: 2600
+      })
+    }
+  },
+
+  markPreviewShown() {
+    const startedAt = app.globalData.imageFlowStartedAt
+    if (!startedAt || app.globalData.imageFlowPreviewRecorded) return
+    app.globalData.imageFlowPreviewRecorded = true
+    if (typeof app.recordImageFlowTiming === 'function') {
+      app.recordImageFlowTiming('preview-appeared', startedAt, {
+        imageCount: this.data.images.length
       })
     }
   },
@@ -389,12 +679,14 @@ Page({
       return cachedColor
     }
 
-    const canvas = await this.preparePreviewSampleCanvas()
-    const result = await resolveAdaptiveBackgroundColor(
-      canvas,
-      image.tempFilePath,
-      samplingMode
-    )
+    // 快速切换时串行采样，避免两个异步任务同时擦写同一个 Canvas。
+    const previous = this.previewSamplingQueue || Promise.resolve()
+    const task = previous.catch(() => {}).then(async () => {
+      const canvas = await this.preparePreviewSampleCanvas()
+      return resolveAdaptiveBackgroundColor(canvas, image.tempFilePath, samplingMode)
+    })
+    this.previewSamplingQueue = task.catch(() => {})
+    const result = await task
     if (!result || !result.color) {
       throw new Error('adaptive-color-sampling-failed')
     }
@@ -404,7 +696,9 @@ Page({
   },
 
   goBack() {
-    wx.navigateBack()
+    wx.navigateBack({
+      fail: () => wx.reLaunch({ url: '/pages/index/index' })
+    })
   },
 
   prepareExportCanvas() {
@@ -425,8 +719,8 @@ Page({
     return Promise.resolve(canvas)
   },
 
-  validateExport() {
-    if (!this.data.images.length) {
+  validateExport(images = this.data.images, options = {}) {
+    if (!images.length) {
       wx.showToast({
         title: '请先选择截图',
         icon: 'none'
@@ -434,7 +728,7 @@ Page({
       return false
     }
 
-    const hasUnreadableImage = this.data.images.some((image) => (
+    const hasUnreadableImage = images.some((image) => (
       !image || !image.tempFilePath
     ))
     if (hasUnreadableImage) {
@@ -445,51 +739,240 @@ Page({
       return false
     }
 
+    if (options.requireSafety === false) {
+      return true
+    }
+
+    const blocked = images.some((image) => getImageSafetyState(image) === 'blocked')
+    const failed = images.some((image) => getImageSafetyState(image) === 'error')
+    if (blocked || failed) {
+      wx.showToast({
+        title: blocked ? '有图片未通过安全检测，请删除或重选' : '有图片检测失败，请删除或重选',
+        icon: 'none'
+      })
+      return false
+    }
+
+    if (images.some((image) => !isImageSafetyPassed(image))) {
+      return false
+    }
+
     return true
   },
 
-  async saveCurrentImage() {
-    if (this.data.isSaving || !this.validateExport()) {
+  async composeImageForOutput(image, canvas) {
+    const resolvedImage = await this.ensureImageDimensions(image)
+    const imageSettings = getImageExportSettings(resolvedImage)
+    const orientation = imageSettings.orientation
+    const fitMode = imageSettings.fitMode
+    const frameConfig = getFrameConfig(
+      this.data.currentModel.id,
+      this.data.activeColorId,
+      orientation
+    )
+    if (!frameConfig) {
+      throw new Error('frame-config-not-found')
+    }
+
+    const samplingMode = fitMode === FIT_MODE_SAFE ? 'top' : 'edges'
+    const adaptiveBackgroundCache = this.adaptiveBackgroundCache || {}
+    const adaptiveBackgroundColor = adaptiveBackgroundCache[
+      `${resolvedImage.tempFilePath}:${samplingMode}`
+    ] || null
+
+    const compositionResult = await composeTransparentPng({
+      canvas,
+      screenshotPath: resolvedImage.tempFilePath,
+      sourceWidth: resolvedImage.width,
+      sourceHeight: resolvedImage.height,
+      sourceRawWidth: resolvedImage.rawWidth,
+      sourceRawHeight: resolvedImage.rawHeight,
+      sourceExifOrientation: resolvedImage.exifOrientation,
+      frameConfig,
+      orientation,
+      fitMode,
+      adaptiveBackgroundColor
+    })
+    await this.waitForCanvasFlush()
+
+    return {
+      image: resolvedImage,
+      compositionResult,
+      signature: createCropSignature({
+        modelId: this.data.currentModel.id,
+        colorId: this.data.activeColorId,
+        orientation,
+        fitMode
+      })
+    }
+  },
+
+  async openCropEditor() {
+    if (
+      this.data.isSaving ||
+      this.data.isPreparingCrop ||
+      !this.validateExport([
+        this.data.images[this.data.currentIndex]
+      ].filter(Boolean), { requireSafety: false })
+    ) {
       return
     }
 
-    this.setData({ isSaving: true })
-    let isLoading = false
+    const currentImage = this.data.images[this.data.currentIndex]
+    if (!currentImage) return
+    this.setData({ isPreparingCrop: true })
+    wx.showLoading({ title: '正在生成样机…', mask: true })
 
     try {
-      let images = this.data.images.slice()
-      let successTitle = images.length === 1
-        ? '已保存到相册'
-        : `已保存 ${images.length} 张图片`
+      const canvas = await this.prepareExportCanvas()
+      const output = await this.composeImageForOutput(currentImage, canvas)
+      const allImages = this.decorateCropStates(
+        replaceImageById(this.data.images, output.image)
+      )
+      app.globalData.selectedImages = allImages
+      this.setData({
+        images: allImages,
+        currentImage: allImages[this.data.currentIndex],
+        hasCurrentCrop: Boolean(
+          allImages[this.data.currentIndex] &&
+          allImages[this.data.currentIndex].cropActive
+        )
+      })
+
+      const fullExportRect = output.compositionResult.exportRect
+      const sourcePath = await this.exportCanvasToPng(
+        canvas,
+        fullExportRect,
+        this.data.currentIndex
+      )
+      const latestImage = allImages[this.data.currentIndex]
+      app.globalData.cropDraft = {
+        imageId: latestImage.id,
+        imageIndex: this.data.currentIndex,
+        totalCount: allImages.length,
+        sourcePath,
+        width: fullExportRect.width,
+        height: fullExportRect.height,
+        signature: output.signature,
+        sourceRotation: this.getCropSettingOptions(latestImage).sourceRotation,
+        cropSetting: isCropSettingActive(
+          latestImage.cropSetting,
+          output.signature,
+          this.getCropSettingOptions(latestImage)
+        ) ? getCropSettingForSignature(
+          latestImage.cropSetting,
+          output.signature,
+          this.getCropSettingOptions(latestImage)
+        ) : null
+      }
+
+      await new Promise((resolve, reject) => {
+        wx.navigateTo({
+          url: '/packages/studio-tools/pages/crop/index',
+          success: resolve,
+          fail: reject
+        })
+      })
+    } catch (error) {
+      const draft = app.globalData.cropDraft
+      if (draft && draft.sourcePath) {
+        this.removeTemporaryFile(draft.sourcePath)
+      }
+      app.globalData.cropDraft = null
+      this.recordExportError(error)
+      wx.showToast({
+        title: '样机生成失败，请重试',
+        icon: 'none'
+      })
+    } finally {
+      wx.hideLoading()
+      this.setData({ isPreparingCrop: false })
+    }
+  },
+
+  async saveCurrentImage() {
+    if (
+      this.data.isSaving ||
+      this.data.isPreparingCrop
+    ) {
+      return
+    }
+
+    const request = await this.createSaveRequest()
+    if (!request) return
+    return this.startSaveRequest(request)
+  },
+
+  async createSaveRequest() {
+    let images = this.data.images.slice()
+    if (!this.validateExport(images, { requireSafety: false })) {
+      return null
+    }
+
+    let successTitle = images.length === 1
+      ? '已保存到相册'
+      : `已保存 ${images.length} 张图片`
+    if (images.length > 1) {
+      const saveScope = await this.chooseSaveScope(images.length)
+      if (!saveScope) return null
+      if (saveScope === 'current') {
+        const currentImage = images[this.data.currentIndex]
+        if (!currentImage) return null
+        images = [currentImage]
+        successTitle = '已保存当前图片'
+      }
+    }
+    return {
+      imageIds: images.map((image) => image.id),
+      successTitle
+    }
+  },
+
+  startSaveRequest(request) {
+    const images = request.imageIds.map((id) => (
+      this.data.images.find((image) => image.id === id)
+    )).filter(Boolean)
+    if (images.length !== request.imageIds.length) {
+      this.pendingSaveRequest = null
+      this.setData({ saveSafetyText: '' })
+      return
+    }
+    const pending = images.filter((image) => getImageSafetyState(image) === 'pending')
+    if (pending.length) {
+      this.pendingSaveRequest = request
+      const passed = images.filter(isImageSafetyPassed).length
+      this.setData({
+        saveSafetyText: `安全检测中 · 已通过 ${passed}/${images.length} 张`
+      })
+      return Promise.resolve()
+    }
+    if (!this.validateExport(images)) {
+      this.pendingSaveRequest = null
+      this.setData({ saveSafetyText: '检测未通过，请删除或重新选择该图片' })
+      return Promise.resolve()
+    }
+    this.pendingSaveRequest = null
+    this.setData({ saveSafetyText: '' })
+    return this.performSaveRequest(images, request.successTitle)
+  },
+
+  resumePendingSaveIfReady() {
+    if (!this.pendingSaveRequest || this.data.isSaving || this.data.isPreparingCrop) return
+    this.startSaveRequest(this.pendingSaveRequest)
+  },
+
+  async performSaveRequest(images, successTitle) {
+    if (this.data.isSaving || !this.validateExport(images)) return
+
+    this.setData({ isSaving: true })
+    let isLoading = false
+    const startedAt = Date.now()
+
+    try {
+      await requirePrivacyConsent(wx)
       let savedCount = 0
 
-      if (images.length > 1) {
-        const saveScope = await this.chooseSaveScope(images.length)
-        if (!saveScope) {
-          return
-        }
-
-        if (saveScope === 'current') {
-          const currentImage = images[this.data.currentIndex]
-          if (!currentImage) {
-            throw new Error('image-not-found')
-          }
-          images = [currentImage]
-          successTitle = '已保存当前图片'
-        }
-      }
-
       const imageCount = images.length
-      const adaptiveBackgroundCache = this.adaptiveBackgroundCache || {}
-
-      const frameConfig = getFrameConfig(
-        this.data.currentModel.id,
-        this.data.activeColorId
-      )
-      if (!frameConfig) {
-        throw new Error('frame-config-not-found')
-      }
-
       const canvas = await this.prepareExportCanvas()
 
       for (let index = 0; index < images.length; index += 1) {
@@ -507,41 +990,41 @@ Page({
         }
 
         try {
-          const image = await this.ensureImageDimensions(images[index])
-          const imageSettings = getImageExportSettings(image)
-          const orientation = imageSettings.orientation
-          const fitMode = imageSettings.fitMode
+          currentStage = 'generate'
+          const output = await this.composeImageForOutput(images[index], canvas)
+          const image = output.image
           images[index] = image
 
-          const allImages = replaceImageById(this.data.images, image)
+          const allImages = this.decorateCropStates(
+            replaceImageById(this.data.images, image)
+          )
           app.globalData.selectedImages = allImages
           this.setData({
             images: allImages,
-            currentImage: allImages[this.data.currentIndex]
+            currentImage: allImages[this.data.currentIndex],
+            hasCurrentCrop: Boolean(
+              allImages[this.data.currentIndex] &&
+              allImages[this.data.currentIndex].cropActive
+            )
           })
 
-          currentStage = 'generate'
-          const compositionResult = await composeTransparentPng({
-            canvas,
-            screenshotPath: image.tempFilePath,
-            sourceWidth: image.width,
-            sourceHeight: image.height,
-            sourceRawWidth: image.rawWidth,
-            sourceRawHeight: image.rawHeight,
-            sourceExifOrientation: image.exifOrientation,
-            frameConfig,
-            orientation,
-            fitMode,
-            adaptiveBackgroundColor: adaptiveBackgroundCache[
-              `${image.tempFilePath}:${fitMode === FIT_MODE_SAFE ? 'top' : 'edges'}`
-            ] || null
-          })
-          await this.waitForCanvasFlush()
+          const exportRect = resolveCropExportRect(
+            output.compositionResult.exportRect,
+            image.cropSetting,
+            output.signature,
+            this.getCropSettingOptions(image)
+          )
+          const cropApplied = isCropSettingActive(
+            image.cropSetting,
+            output.signature,
+            this.getCropSettingOptions(image)
+          )
           currentStage = 'validate'
           const tempFilePath = await this.exportCanvasToPng(
             canvas,
-            compositionResult.exportRect,
-            index
+            exportRect,
+            index,
+            { requireTransparentCorners: !cropApplied }
           )
           currentStage = 'save'
           await this.savePngToAlbum(tempFilePath)
@@ -565,6 +1048,9 @@ Page({
 
       wx.hideLoading()
       isLoading = false
+      if (typeof app.recordImageFlowTiming === 'function') {
+        app.recordImageFlowTiming('save-complete', startedAt, { imageCount })
+      }
       this.markSaveSuccessNoticeRead()
       if (!this.hasShownSaveSuccessModal) {
         this.hasShownSaveSuccessModal = true
@@ -580,7 +1066,9 @@ Page({
         wx.hideLoading()
       }
 
-      if (!error || error.code !== 'permission-guided') {
+      if (isPrivacyError(error)) {
+        showPrivacyError(wx)
+      } else if (!error || error.code !== 'permission-guided') {
         this.recordExportError(error)
         this.showSaveError(error)
       }
@@ -801,6 +1289,7 @@ Page({
   },
 
   isPermissionError(error) {
+    if (isPrivacyError(error)) return false
     const nativeMessage = String(error && error.errMsg ? error.errMsg : '')
       .toLowerCase()
     return [
@@ -895,7 +1384,8 @@ Page({
     return exportCanvas
   },
 
-  async exportCanvasToPng(canvas, exportRect, exportIndex = 0) {
+  async exportCanvasToPng(canvas, exportRect, exportIndex = 0, options = {}) {
+    const requireTransparentCorners = options.requireTransparentCorners !== false
     const isLandscapeExport = exportRect.width > exportRect.height
     const targetCanvas = isLandscapeExport
       ? this.prepareLandscapeExportCanvas(canvas, exportRect)
@@ -913,9 +1403,11 @@ Page({
       await this.waitForCanvasFlush()
     }
 
-    this.validateTransparentCorners(targetCanvas, targetRect)
+    if (requireTransparentCorners) {
+      this.validateTransparentCorners(targetCanvas, targetRect)
+    }
 
-    return new Promise((resolve, reject) => {
+    const filePath = await new Promise((resolve, reject) => {
       wx.canvasToTempFilePath({
         canvas: targetCanvas,
         x: targetRect.x,
@@ -965,6 +1457,39 @@ Page({
         }
       }, this)
     })
+    await this.validateEncodedPng(filePath, targetRect, {
+      requireTransparentCorners
+    })
+    return filePath
+  },
+
+  async validateEncodedPng(filePath, expectedRect, options = {}) {
+    // 文件头有 Alpha 通道不代表实际像素透明，重新解码最终文件再检查。
+    const { inspection } = await this.readPngFile(filePath)
+    if (inspection.width !== expectedRect.width || inspection.height !== expectedRect.height) {
+      throw this.createExportStageError(new Error('png-size-mismatch'), 'validate')
+    }
+    if (options.requireTransparentCorners === false) {
+      return
+    }
+    const sample = wx.createOffscreenCanvas({ type: '2d', width: 4, height: 1 })
+    const image = await new Promise((resolve, reject) => {
+      const drawable = sample.createImage()
+      drawable.onload = () => resolve(drawable)
+      drawable.onerror = () => reject(this.createExportStageError(new Error('png-decode-failed'), 'validate'))
+      drawable.src = filePath
+    })
+    const ctx = sample.getContext('2d')
+    ctx.clearRect(0, 0, 4, 1)
+    const w = inspection.width
+    const h = inspection.height
+    ;[[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].forEach(([x, y], index) => {
+      ctx.drawImage(image, x, y, 1, 1, index, 0, 1, 1)
+    })
+    const pixels = ctx.getImageData(0, 0, 4, 1).data
+    if ([3, 7, 11, 15].some((index) => pixels[index] !== 0)) {
+      throw this.createExportStageError(new Error('opaque-export-corners'), 'validate')
+    }
   },
 
   validateTransparentCorners(canvas, rect) {
@@ -1322,19 +1847,33 @@ Page({
       return
     }
 
-    const currentImage = normalizeImageRecord(this.data.images[index])
-    this.setData({
+    const images = this.decorateCropStates(this.data.images)
+    const currentImage = normalizeImageRecord(images[index])
+    const orientation = currentImage.orientation || 'portrait'
+    const frameView = getFrameViewState(
+      this.data.currentModel.id,
+      this.data.activeColorId,
+      orientation
+    )
+    this.setData(Object.assign({
       currentIndex: index,
       currentImage,
-      orientation: currentImage.orientation || 'portrait',
-      fitMode: currentImage.fitMode || FIT_MODE_COVER
-    }, () => {
+      images,
+      orientation,
+      fitMode: currentImage.fitMode || FIT_MODE_COVER,
+      hasCurrentCrop: Boolean(currentImage.cropActive)
+    }, frameView.viewData), () => {
       this.updateCurrentPreview()
     })
   },
 
-  addImages() {
-    if (this.data.isChoosingMore) {
+  async addImages() {
+    if (
+      this.data.isSaving ||
+      this.data.isPreparingCrop ||
+      this.data.isChoosingMore ||
+      this.data.isCheckingSafety
+    ) {
       return
     }
 
@@ -1349,44 +1888,145 @@ Page({
 
     this.setData({ isChoosingMore: true })
 
+    try {
+      await requirePrivacyConsent(wx)
+    } catch (error) {
+      this.setData({ isChoosingMore: false })
+      showPrivacyError(wx)
+      return
+    }
+
     wx.chooseMedia({
       count: remaining,
       mediaType: ['image'],
       sourceType: ['album'],
-      sizeType: ['original', 'compressed'],
+      sizeType: ['original'],
       success: (result) => {
         const additions = (result.tempFiles || []).slice(0, remaining).map(createImageRecord)
 
         if (!additions.length) {
+          this.setData({
+            isChoosingMore: false,
+            isCheckingSafety: false
+          })
           return
         }
 
         const images = this.data.images.concat(additions)
-        app.globalData.selectedImages = images
         const currentIndex = this.data.images.length
           ? this.data.currentIndex
           : 0
+        app.globalData.selectedImages = images
         this.setCurrentImageState(images, currentIndex)
+        this.setData({ isChoosingMore: false })
+        this.updateSafetyPresentation(images, {
+          completed: 0,
+          total: additions.length,
+          pending: additions.length,
+          stage: 'preparing'
+        })
+        this.startEditorSafetyChecks(additions, Date.now())
       },
       fail: (error) => {
         const message = error && error.errMsg ? error.errMsg : ''
-        if (message.indexOf('cancel') === -1) {
+        if (isPrivacyError(error)) {
+          showPrivacyError(wx)
+        } else if (message.indexOf('cancel') === -1) {
           wx.showToast({
             title: '图片选择失败，请重试',
             icon: 'none'
           })
         }
+        this.setData({
+          isChoosingMore: false,
+          isCheckingSafety: false
+        })
       },
-      complete: () => {
-        this.setData({ isChoosingMore: false })
-      }
+      complete: () => {}
     })
   },
 
+  startEditorSafetyChecks(images, startedAt) {
+    return checkImagesSafetyIndividually(images, {
+      wxApi: wx,
+      enableDiagnostics: isDevelopmentEnvironment(),
+      onProgress: (progress) => {
+        app.globalData.imageSafetyProgress = progress
+        const update = { type: 'progress', progress }
+        this.publishSafetyUpdate(update)
+        if (typeof app.subscribeImageSafetyUpdates !== 'function') {
+          this.handleSafetyUpdate(update)
+        }
+      },
+      onImageResult: (result) => {
+        const updatedImages = this.updateGlobalSafetyImage(result.image)
+        const update = {
+          type: 'image-result',
+          images: updatedImages,
+          result,
+          progress: app.globalData.imageSafetyProgress
+        }
+        this.publishSafetyUpdate(update)
+        if (typeof app.subscribeImageSafetyUpdates !== 'function') {
+          this.handleSafetyUpdate(update)
+        }
+      }
+    }).then((results) => {
+      if (typeof app.recordImageFlowTiming === 'function') {
+        app.recordImageFlowTiming('detection-complete', startedAt, {
+          imageCount: results.length,
+          passed: results.filter(isImageSafetyPassed).length,
+          blocked: results.filter((image) => getImageSafetyState(image) === 'blocked').length,
+          failed: results.filter((image) => getImageSafetyState(image) === 'error').length
+        })
+      }
+      const update = {
+        type: 'batch-complete',
+        images: app.globalData.selectedImages || [],
+        progress: app.globalData.imageSafetyProgress
+      }
+      this.publishSafetyUpdate(update)
+      if (typeof app.subscribeImageSafetyUpdates !== 'function') {
+        this.handleSafetyUpdate(update)
+      }
+      return results
+    })
+  },
+
+  updateAddSafetyProgress(completed = 0, total = 0, details = {}) {
+    const safeTotal = Math.max(0, Number(total) || 0)
+    const safeCompleted = Math.min(safeTotal, Math.max(0, Number(completed) || 0))
+    const hasStage = Object.prototype.hasOwnProperty.call(details, 'stage')
+    this.setData({
+      safetyProgressText: `已完成 ${safeCompleted}/${safeTotal} 张`,
+      safetyStageText: hasStage
+        ? this.getAddSafetyStageText(details)
+        : this.data.safetyStageText
+    })
+  },
+
+  getAddSafetyStageText(details = {}) {
+    const totalParts = Math.max(0, Number(details.totalParts) || 0)
+    const partIndex = Math.min(
+      totalParts,
+      Math.max(0, Number(details.partIndex) || 0)
+    )
+    const partText = totalParts > 1 && partIndex > 0
+      ? ` · ${partIndex}/${totalParts} 片`
+      : ''
+    if (details.stage === 'preparing') return '正在准备检测'
+    if (details.stage === 'copies-ready') {
+      return totalParts > 1 ? `已准备 ${totalParts} 个分片` : '检测副本已准备'
+    }
+    if (details.stage === 'uploading') return `正在上传${partText || '检测副本'}`
+    if (details.stage === 'checking') return `正在云端检查${partText}`
+    return ''
+  },
+
   removeCurrentImage() {
-    if (this.data.isSaving) {
+    if (this.data.isSaving || this.data.isPreparingCrop) {
       wx.showToast({
-        title: '图片保存中，请稍候',
+        title: '图片处理中，请稍候',
         icon: 'none'
       })
       return
@@ -1431,12 +2071,14 @@ Page({
   },
 
   selectTool(event) {
+    if (this.data.isSaving || this.data.isPreparingCrop) return
     this.setData({
       activeTool: event.currentTarget.dataset.tool
     })
   },
 
   switchModel(event) {
+    if (this.data.isSaving || this.data.isPreparingCrop) return
     const index = Number(event.currentTarget.dataset.index)
     const currentModel = MODELS[index]
     if (!currentModel) {
@@ -1449,27 +2091,37 @@ Page({
       color.id === preferredColorId
     )) || currentModel.colors[0]
     const activeColorId = activeColor.id
-    const currentFrameAsset = activeColor.asset || ''
-    const frameConfig = getFrameConfig(currentModel.id, activeColorId)
+    const frameView = getFrameViewState(
+      currentModel.id,
+      activeColorId,
+      this.data.orientation
+    )
     const selectedColorByModel = Object.assign({}, this.data.selectedColorByModel, {
       [currentModel.id]: activeColorId
     })
-    this.setData({
+    const images = this.decorateCropStates(
+      this.data.images,
+      currentModel.id,
+      activeColorId
+    )
+    this.setData(Object.assign({
       currentModel,
       currentModelIndex: index,
       colorOptions: currentModel.colors,
       activeColorId,
       selectedColorByModel,
-      showRealFrame: Boolean(frameConfig && currentFrameAsset),
-      currentFrameAsset,
-      currentFrameStyle: getPreviewFrameStyle(frameConfig),
-      currentScreenStyle: getPreviewScreenStyle(frameConfig)
-    }, () => {
+      images,
+      currentImage: images[this.data.currentIndex],
+      hasCurrentCrop: Boolean(
+        images[this.data.currentIndex] && images[this.data.currentIndex].cropActive
+      )
+    }, frameView.viewData), () => {
       this.updateCurrentPreview()
     })
   },
 
   switchColor(event) {
+    if (this.data.isSaving || this.data.isPreparingCrop) return
     const activeColorId = event.currentTarget.dataset.color
     let activeColor = null
     for (let index = 0; index < this.data.colorOptions.length; index += 1) {
@@ -1481,47 +2133,101 @@ Page({
     if (!activeColor) {
       return
     }
-    const currentFrameAsset = activeColor && activeColor.asset ? activeColor.asset : ''
-    const frameConfig = getFrameConfig(this.data.currentModel.id, activeColorId)
+    if (
+      this.data.currentModel.id === 'iphone-17' &&
+      activeColorId !== fixedIphone17ColorId
+    ) {
+      this.openIphone17ColorPackage(activeColorId)
+      return
+    }
+    const frameView = getFrameViewState(
+      this.data.currentModel.id,
+      activeColorId,
+      this.data.orientation
+    )
     const selectedColorByModel = Object.assign({}, this.data.selectedColorByModel, {
       [this.data.currentModel.id]: activeColorId
     })
-    this.setData({
+    const images = this.decorateCropStates(
+      this.data.images,
+      this.data.currentModel.id,
+      activeColorId
+    )
+    this.setData(Object.assign({
       activeColorId,
       selectedColorByModel,
-      showRealFrame: Boolean(frameConfig && currentFrameAsset),
-      currentFrameAsset,
-      currentFrameStyle: getPreviewFrameStyle(frameConfig),
-      currentScreenStyle: getPreviewScreenStyle(frameConfig)
-    }, () => {
+      images,
+      currentImage: images[this.data.currentIndex],
+      hasCurrentCrop: Boolean(
+        images[this.data.currentIndex] && images[this.data.currentIndex].cropActive
+      )
+    }, frameView.viewData), () => {
       this.updateCurrentPreview()
     })
   },
 
+  openIphone17ColorPackage(colorId) {
+    const route = getIphone17EditorRoute(colorId)
+    if (!route) return
+    const selectedColorByModel = Object.assign({}, this.data.selectedColorByModel, {
+      'iphone-17': colorId
+    })
+    app.globalData.editorSession = {
+      modelId: 'iphone-17',
+      colorId,
+      currentIndex: this.data.currentIndex,
+      orientation: this.data.orientation,
+      activeTool: this.data.activeTool,
+      selectedColorByModel
+    }
+    wx.redirectTo({
+      url: route,
+      fail: () => {
+        app.globalData.editorSession = null
+        wx.showToast({
+          title: '切换颜色失败，请重试',
+          icon: 'none'
+        })
+      }
+    })
+  },
+
   switchOrientation(event) {
+    if (this.data.isSaving || this.data.isPreparingCrop) return
     const orientation = event.currentTarget.dataset.orientation
     if (orientation !== 'portrait' && orientation !== 'landscape') {
       return
     }
 
-    const images = updateImageAtIndex(
+    let images = updateImageAtIndex(
       this.data.images,
       this.data.currentIndex,
       { orientation }
     )
+    images = this.decorateCropStates(images)
     const currentImage = images[this.data.currentIndex]
+    const frameView = getFrameViewState(
+      this.data.currentModel.id,
+      this.data.activeColorId,
+      orientation
+    )
     app.globalData.selectedImages = images
-    this.setData({
+    this.setData(Object.assign({
       images,
       currentImage,
-      orientation
-    }, () => {
+      orientation,
+      hasCurrentCrop: Boolean(currentImage && currentImage.cropActive)
+    }, frameView.viewData), () => {
       this.updateCurrentPreview()
     })
   },
 
   applyCurrentOrientationToAll() {
-    if (!this.data.images.length || this.data.isSaving) {
+    if (
+      !this.data.images.length ||
+      this.data.isSaving ||
+      this.data.isPreparingCrop
+    ) {
       return
     }
 
@@ -1537,12 +2243,15 @@ Page({
           return
         }
 
-        const images = applyOrientationToAll(this.data.images, orientation)
+        const images = this.decorateCropStates(
+          applyOrientationToAll(this.data.images, orientation)
+        )
         const currentImage = images[this.data.currentIndex]
         app.globalData.selectedImages = images
         this.setData({
           images,
-          currentImage
+          currentImage,
+          hasCurrentCrop: Boolean(currentImage && currentImage.cropActive)
         }, () => {
           this.updateCurrentPreview()
           wx.showToast({
@@ -1555,6 +2264,7 @@ Page({
   },
 
   switchFitMode(event) {
+    if (this.data.isSaving || this.data.isPreparingCrop) return
     const fitMode = event.currentTarget.dataset.mode
     if (
       fitMode !== FIT_MODE_CONTAIN &&
@@ -1564,19 +2274,26 @@ Page({
       return
     }
 
-    const images = updateImageAtIndex(
+    let images = updateImageAtIndex(
       this.data.images,
       this.data.currentIndex,
       { fitMode }
     )
+    images = this.decorateCropStates(images)
     const currentImage = images[this.data.currentIndex]
     app.globalData.selectedImages = images
     this.setData({
       images,
       currentImage,
-      fitMode
+      fitMode,
+      hasCurrentCrop: Boolean(currentImage && currentImage.cropActive)
     }, () => {
       this.updateCurrentPreview()
     })
   }
-})
+  })
+}
+
+module.exports = {
+  createEditorPage
+}

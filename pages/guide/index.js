@@ -3,7 +3,12 @@ const {
   getHomeShareAppMessage
 } = require('../../utils/share')
 
+const { openPrivacyContract } = require('../../utils/privacy')
+
 Page({
+  showPrivacyContract() {
+    openPrivacyContract(wx)
+  },
   onLoad() {
     enablePageShare()
   },

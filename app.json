@@ -1,8 +1,39 @@
 {
   "pages": [
     "pages/index/index",
-    "pages/editor/index",
     "pages/guide/index"
+  ],
+  "subPackages": [
+    {
+      "root": "packages/iphone17-black",
+      "name": "iphone17-black",
+      "pages": ["pages/editor/index"]
+    },
+    {
+      "root": "packages/iphone17-white",
+      "name": "iphone17-white",
+      "pages": ["pages/editor/index"]
+    },
+    {
+      "root": "packages/iphone17-mist-blue",
+      "name": "iphone17-mist-blue",
+      "pages": ["pages/editor/index"]
+    },
+    {
+      "root": "packages/iphone17-sage",
+      "name": "iphone17-sage",
+      "pages": ["pages/editor/index"]
+    },
+    {
+      "root": "packages/iphone17-lavender",
+      "name": "iphone17-lavender",
+      "pages": ["pages/editor/index"]
+    },
+    {
+      "root": "packages/studio-tools",
+      "name": "studio-tools",
+      "pages": ["pages/crop/index"]
+    }
   ],
   "window": {
     "navigationBarTextStyle": "black",

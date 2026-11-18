@@ -42,7 +42,9 @@ function createImageRecord(file) {
     fileType: file.fileType || 'image',
     orientation: null,
     fitMode: FIT_MODE_COVER,
-    imageInfoResolved: false
+    imageInfoResolved: false,
+    // 选图后立即可在本地预览；导出仍必须等到后台检测把此状态改为 pass。
+    contentSafetyStatus: 'pending'
   }
 }
 

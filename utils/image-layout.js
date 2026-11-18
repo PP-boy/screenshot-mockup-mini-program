@@ -304,15 +304,22 @@ function rotateRectCounterClockwise(rect, portraitCanvasSize) {
 
   return {
     x: rect.y,
-    y: portraitCanvasSize.height - rect.x - rect.width,
+    y: portraitCanvasSize.width - rect.x - rect.width,
     width: rect.height,
     height: rect.width
   }
 }
 
-function getOrientedScreenRect(screenRect, canvasSize, orientation) {
+function getOrientedScreenRect(
+  screenRect,
+  canvasSize,
+  orientation,
+  landscapeRotation = 'clockwise'
+) {
   if (orientation === ORIENTATION_LANDSCAPE) {
-    return rotateRectClockwise(screenRect, canvasSize)
+    return landscapeRotation === 'counterclockwise'
+      ? rotateRectCounterClockwise(screenRect, canvasSize)
+      : rotateRectClockwise(screenRect, canvasSize)
   }
 
   return cloneRect(screenRect)
@@ -327,7 +334,9 @@ function getFrameBounds(frameConfig, orientation) {
   }
 
   if (orientation === ORIENTATION_LANDSCAPE) {
-    return rotateRectClockwise(portraitBounds, frameConfig.canvas)
+    return frameConfig.sourceRotation === 'counterclockwise'
+      ? rotateRectCounterClockwise(portraitBounds, frameConfig.canvas)
+      : rotateRectClockwise(portraitBounds, frameConfig.canvas)
   }
 
   return cloneRect(portraitBounds)
@@ -337,7 +346,8 @@ function getSafeContentRect(
   screenRect,
   obstructionRect,
   safeGap,
-  orientation
+  orientation,
+  landscapeRotation = 'clockwise'
 ) {
   if (!screenRect || !obstructionRect) {
     throw new Error('safe-area-config-not-found')
@@ -345,6 +355,18 @@ function getSafeContentRect(
 
   const gap = Math.max(12, safeGap || 0)
   if (orientation === ORIENTATION_LANDSCAPE) {
+    if (landscapeRotation === 'counterclockwise') {
+      const left = Math.max(
+        screenRect.x,
+        obstructionRect.x + obstructionRect.width + gap
+      )
+      return {
+        x: left,
+        y: screenRect.y,
+        width: Math.max(1, screenRect.x + screenRect.width - left),
+        height: screenRect.height
+      }
+    }
     const right = Math.min(
       screenRect.x + screenRect.width,
       obstructionRect.x - gap
@@ -384,6 +406,12 @@ function getCompositionLayout(options) {
     throw new Error('invalid-frame-config')
   }
   if (
+    frameConfig.orientationNative &&
+    frameConfig.orientation !== orientation
+  ) {
+    throw new Error('frame-orientation-mismatch')
+  }
+  if (
     fitMode !== FIT_MODE_COVER &&
     fitMode !== FIT_MODE_CONTAIN &&
     fitMode !== FIT_MODE_SAFE
@@ -392,36 +420,52 @@ function getCompositionLayout(options) {
   }
 
   validateLayoutInput(sourceWidth, sourceHeight, frameConfig.screenRect)
+  const nativeOrientation = Boolean(frameConfig.orientationNative)
+  const landscapeRotation = frameConfig.sourceRotation === 'counterclockwise'
+    ? 'counterclockwise'
+    : 'clockwise'
   const portraitCanvas = frameConfig.canvas
-  const fullCanvas = getOrientedCanvasSize(portraitCanvas, orientation)
-  const frameBounds = getFrameBounds(frameConfig, orientation)
-  const portraitFrameBounds = getFrameBounds(
-    frameConfig,
-    ORIENTATION_PORTRAIT
-  )
-  const fullScreenRect = getOrientedScreenRect(
-    frameConfig.screenRect,
-    portraitCanvas,
-    orientation
-  )
-  const fullObstructionRect = frameConfig.obstructionRect
-    ? getOrientedScreenRect(
-      frameConfig.obstructionRect,
+  const fullCanvas = nativeOrientation
+    ? { width: frameConfig.canvas.width, height: frameConfig.canvas.height }
+    : getOrientedCanvasSize(portraitCanvas, orientation)
+  const frameBounds = nativeOrientation
+    ? cloneRect(frameConfig.frameBounds)
+    : getFrameBounds(frameConfig, orientation)
+  const portraitFrameBounds = nativeOrientation
+    ? cloneRect(frameConfig.frameBounds)
+    : getFrameBounds(frameConfig, ORIENTATION_PORTRAIT)
+  const fullScreenRect = nativeOrientation
+    ? cloneRect(frameConfig.screenRect)
+    : getOrientedScreenRect(
+      frameConfig.screenRect,
       portraitCanvas,
-      orientation
+      orientation,
+      landscapeRotation
     )
+  const fullObstructionRect = frameConfig.obstructionRect
+    ? (nativeOrientation
+        ? cloneRect(frameConfig.obstructionRect)
+        : getOrientedScreenRect(
+          frameConfig.obstructionRect,
+          portraitCanvas,
+          orientation,
+          landscapeRotation
+        ))
     : null
   const longScreenshot = isLongScreenshot(
     sourceWidth,
     sourceHeight,
-    frameConfig.screenRect
+    frameConfig.longScreenshotRect || frameConfig.screenRect
   )
   const sourceIsLandscape = sourceWidth > sourceHeight
-  const rotateSourceClockwise = (
+  const rotateSource = (
     orientation === ORIENTATION_LANDSCAPE &&
     !sourceIsLandscape
   )
-  const orientedSource = rotateSourceClockwise
+  const sourceRotation = rotateSource
+    ? (frameConfig.sourceRotation || 'clockwise')
+    : 'none'
+  const orientedSource = rotateSource
     ? { width: sourceHeight, height: sourceWidth }
     : { width: sourceWidth, height: sourceHeight }
   const contentRect = fitMode === FIT_MODE_SAFE
@@ -429,7 +473,8 @@ function getCompositionLayout(options) {
       fullScreenRect,
       fullObstructionRect,
       frameConfig.safeGap,
-      orientation
+      orientation,
+      frameConfig.sourceRotation
     )
     : cloneRect(fullScreenRect)
   const layoutOptions = {
@@ -466,8 +511,14 @@ function getCompositionLayout(options) {
     height: imageLayout.drawHeight
   }
   const compactDrawRect = offsetRect(orientedDrawRect, frameBounds)
-  const previewDrawRect = orientation === ORIENTATION_LANDSCAPE
-    ? rotateRectCounterClockwise(compactDrawRect, portraitFrameBounds)
+  const orientedFrameCanvas = {
+    width: portraitFrameBounds.height,
+    height: portraitFrameBounds.width
+  }
+  const previewDrawRect = !nativeOrientation && orientation === ORIENTATION_LANDSCAPE
+    ? (landscapeRotation === 'counterclockwise'
+        ? rotateRectClockwise(compactDrawRect, orientedFrameCanvas)
+        : rotateRectCounterClockwise(compactDrawRect, orientedFrameCanvas))
     : cloneRect(compactDrawRect)
   const previewImageLayout = Object.assign({}, imageLayout, {
     drawX: previewDrawRect.x,
@@ -499,16 +550,21 @@ function getCompositionLayout(options) {
       width: orientedSource.width,
       height: orientedSource.height,
       isLandscape: sourceIsLandscape,
-      rotatedClockwise: rotateSourceClockwise
+      rotatedClockwise: sourceRotation === 'clockwise',
+      rotation: sourceRotation
     },
     imageLayout,
     previewImageLayout,
     drawRect: orientedDrawRect,
     previewDrawRect,
-    previewRotation: (
-      orientation === ORIENTATION_LANDSCAPE &&
-      !rotateSourceClockwise
-    ) ? -90 : 0,
+    previewRotation: nativeOrientation
+      ? (sourceRotation === 'counterclockwise'
+          ? -90
+          : (sourceRotation === 'clockwise' ? 90 : 0))
+      : ((
+          orientation === ORIENTATION_LANDSCAPE &&
+          !rotateSource
+        ) ? (landscapeRotation === 'counterclockwise' ? 90 : -90) : 0),
     isLongScreenshot: longScreenshot,
     backgroundSampling: fitMode === FIT_MODE_SAFE ? 'top' : 'edges'
   }

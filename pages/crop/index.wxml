@@ -1,0 +1,72 @@
+<view class="crop-page">
+  <view class="crop-nav" style="padding-top: {{statusBarHeight}}px;">
+    <view class="crop-nav__bar">
+      <button class="crop-nav__back" bindtap="goBack" aria-label="取消裁切">
+        <view class="crop-nav__back-icon"></view>
+      </button>
+      <text class="crop-nav__title">裁切成片</text>
+      <text wx:if="{{imageNumberLabel}}" class="crop-nav__count">{{imageNumberLabel}}</text>
+    </view>
+  </view>
+
+  <view class="crop-main">
+    <view
+      class="crop-stage"
+      style="height: {{stageHeight}}px;"
+      catchtouchstart="onStageTouchStart"
+      catchtouchmove="onCropTouchMove"
+      catchtouchend="onGestureEnd"
+      catchtouchcancel="onGestureEnd"
+    >
+      <view class="crop-checker" style="{{imageStyle}}"></view>
+      <image
+        class="crop-source"
+        src="{{sourcePath}}"
+        mode="scaleToFill"
+        style="{{imageStyle}}"
+      ></image>
+      <view class="crop-image-boundary" style="{{imageStyle}}"></view>
+
+      <view class="crop-box" style="{{cropStyle}}">
+        <view class="crop-grid crop-grid--v crop-grid--v1"></view>
+        <view class="crop-grid crop-grid--v crop-grid--v2"></view>
+        <view class="crop-grid crop-grid--h crop-grid--h1"></view>
+        <view class="crop-grid crop-grid--h crop-grid--h2"></view>
+        <view class="crop-corner crop-corner--nw"></view>
+        <view class="crop-corner crop-corner--ne"></view>
+        <view class="crop-corner crop-corner--sw"></view>
+        <view class="crop-corner crop-corner--se"></view>
+        <view class="crop-edge-hint crop-edge-hint--n"></view>
+        <view class="crop-edge-hint crop-edge-hint--e"></view>
+        <view class="crop-edge-hint crop-edge-hint--s"></view>
+        <view class="crop-edge-hint crop-edge-hint--w"></view>
+      </view>
+    </view>
+
+    <view class="crop-meta">
+      <text>拖动选区内部移动，拖动四角或边缘调整范围</text>
+      <text class="crop-meta__size">{{outputSizeLabel}}</text>
+    </view>
+
+    <scroll-view class="crop-ratios" scroll-x show-scrollbar="{{false}}">
+      <view class="crop-ratios__inner">
+        <button
+          wx:for="{{ratioOptions}}"
+          wx:key="id"
+          class="crop-ratio {{activeRatioId === item.id ? 'crop-ratio--active' : ''}}"
+          data-ratio="{{item.id}}"
+          bindtap="selectRatio"
+        >{{item.label}}</button>
+      </view>
+    </scroll-view>
+  </view>
+
+  <view class="crop-actions">
+    <button class="crop-action crop-action--reset" bindtap="resetCrop">
+      <text class="crop-action__label">恢复原图</text>
+    </button>
+    <button class="crop-action crop-action--confirm" bindtap="confirmCrop">
+      <text class="crop-action__label">完成裁切</text>
+    </button>
+  </view>
+</view>

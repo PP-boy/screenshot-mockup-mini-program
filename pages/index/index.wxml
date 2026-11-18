@@ -6,10 +6,11 @@
   <view class="home-main">
     <view class="hero">
       <text class="hero__title">让截图，更像一张作品</text>
+      <text class="hero__subtitle">iPhone 17 五色 · 17 Pro 三色 · 透明 PNG</text>
     </view>
 
     <button
-      class="showcase {{isChoosing ? 'showcase--loading' : ''}}"
+      class="showcase {{isChoosing && !isCheckingSafety ? 'showcase--loading' : ''}}"
       bindtap="chooseScreenshots"
       disabled="{{isChoosing}}"
       hover-class="showcase--pressed"
@@ -18,12 +19,23 @@
       <view class="showcase__glow"></view>
       <view class="showcase__device">
         <view class="showcase__screen-action">
-          <view class="add-icon">
-            <view class="add-icon__horizontal"></view>
-            <view class="add-icon__vertical"></view>
+          <view wx:if="{{safetyState !== 'idle'}}" class="safety-status" role="status">
+            <view class="safety-status__icon {{safetyState === 'checking' ? 'safety-status__icon--checking' : ''}}">
+              <view wx:if="{{safetyState === 'checking'}}" class="safety-status__spinner"></view>
+              <text wx:else>{{safetyState === 'passed' ? '✓' : '!'}}</text>
+            </view>
+            <text class="safety-status__title">{{safetyTitle}}</text>
+            <text class="safety-status__progress">{{safetyProgressText}}</text>
+            <text wx:if="{{safetyStageText}}" class="safety-status__stage">{{safetyStageText}}</text>
           </view>
-          <text class="showcase__action-title">{{isChoosing ? '正在打开相册' : '点击添加截图'}}</text>
-          <text class="showcase__action-hint">支持 1～9 张</text>
+          <view wx:else class="showcase__screen-action-content">
+            <view class="add-icon">
+              <view class="add-icon__horizontal"></view>
+              <view class="add-icon__vertical"></view>
+            </view>
+            <text class="showcase__action-title">{{isChoosing ? '正在打开相册' : '点击添加截图'}}</text>
+            <text class="showcase__action-hint">支持 1～9 张</text>
+          </view>
         </view>
         <image
           class="showcase__frame"
@@ -34,14 +46,15 @@
     </button>
 
     <view class="home-footer">
-      <text class="privacy-note">图片仅在本机处理</text>
-      <text class="footer-separator">·</text>
+      <text class="privacy-note">检测副本会临时上传，完成后删除；原图仅在本机合成。</text>
       <text
         class="guide-button"
         bindtap="showGuide"
         role="button"
         aria-label="使用说明"
       >使用说明</text>
+      <text class="footer-separator">·</text>
+      <text class="guide-button" bindtap="showPrivacyContract" role="button">隐私指引</text>
     </view>
   </view>
 

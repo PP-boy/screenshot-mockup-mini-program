@@ -236,15 +236,30 @@ function drawOrientedImage(
   context,
   image,
   drawRect,
-  rotateClockwise,
+  rotation,
   exifOrientation = 'up'
 ) {
+  const normalizedRotation = rotation === true
+    ? 'clockwise'
+    : (rotation || 'none')
   context.save()
   try {
     context.translate(drawRect.x, drawRect.y)
-    if (rotateClockwise) {
+    if (normalizedRotation === 'clockwise') {
       context.translate(drawRect.width, 0)
       context.rotate(Math.PI / 2)
+      drawExifNormalizedImage(
+        context,
+        image,
+        drawRect.height,
+        drawRect.width,
+        exifOrientation
+      )
+      return
+    }
+    if (normalizedRotation === 'counterclockwise') {
+      context.translate(0, drawRect.height)
+      context.rotate(-Math.PI / 2)
       drawExifNormalizedImage(
         context,
         image,
@@ -313,9 +328,11 @@ function drawOrientedFrame(
   frame,
   portraitCanvas,
   outputCanvas,
-  orientation
+  orientation,
+  orientationNative = false,
+  landscapeRotation = 'clockwise'
 ) {
-  if (orientation !== ORIENTATION_LANDSCAPE) {
+  if (orientationNative || orientation !== ORIENTATION_LANDSCAPE) {
     context.drawImage(
       frame,
       0,
@@ -328,8 +345,13 @@ function drawOrientedFrame(
 
   context.save()
   try {
-    context.translate(outputCanvas.width, 0)
-    context.rotate(Math.PI / 2)
+    if (landscapeRotation === 'counterclockwise') {
+      context.translate(0, outputCanvas.height)
+      context.rotate(-Math.PI / 2)
+    } else {
+      context.translate(outputCanvas.width, 0)
+      context.rotate(Math.PI / 2)
+    }
     context.drawImage(
       frame,
       0,
@@ -350,7 +372,8 @@ function drawComposition(options) {
     frameConfig,
     compositionLayout,
     backgroundColor,
-    drawableExifOrientation
+    drawableExifOrientation,
+    screenMask
   } = options
   const {
     canvas,
@@ -369,11 +392,7 @@ function drawComposition(options) {
     throw new Error('adaptive-color-sampling-failed')
   }
 
-  context.save()
-  try {
-    createRoundedRectPath(context, screenRect, frameConfig.screenRadius)
-    context.clip()
-
+  const drawScreenContent = () => {
     context.globalAlpha = 1
     context.globalCompositeOperation = 'source-over'
     context.fillStyle = backgroundColor
@@ -390,11 +409,35 @@ function drawComposition(options) {
       context,
       screenshot,
       compositionLayout.drawRect,
-      compositionLayout.source.rotatedClockwise,
+      compositionLayout.source.rotation || compositionLayout.source.rotatedClockwise,
       drawableExifOrientation
     )
+  }
+
+  context.save()
+  try {
+    if (screenMask) {
+      context.beginPath()
+      context.rect(screenRect.x, screenRect.y, screenRect.width, screenRect.height)
+      context.clip()
+    } else {
+      createRoundedRectPath(context, screenRect, frameConfig.screenRadius)
+      context.clip()
+    }
+    drawScreenContent()
   } finally {
     context.restore()
+  }
+
+  if (screenMask) {
+    context.save()
+    try {
+      context.globalAlpha = 1
+      context.globalCompositeOperation = 'destination-in'
+      context.drawImage(screenMask, 0, 0, canvas.width, canvas.height)
+    } finally {
+      context.restore()
+    }
   }
 
   context.globalAlpha = 1
@@ -404,7 +447,9 @@ function drawComposition(options) {
     frame,
     portraitCanvas,
     canvas,
-    orientation
+    orientation,
+    frameConfig.orientationNative,
+    frameConfig.sourceRotation
   )
 }
 
@@ -439,9 +484,12 @@ async function composeTransparentPng(options) {
   canvas.height = compositionLayout.canvas.height
 
   const context = canvas.getContext('2d')
-  const [screenshot, frame] = await Promise.all([
+  const [screenshot, frame, screenMask] = await Promise.all([
     loadCanvasImage(canvas, screenshotPath),
-    loadCanvasImage(canvas, frameConfig.asset)
+    loadCanvasImage(canvas, frameConfig.asset),
+    frameConfig.screenMask
+      ? loadCanvasImage(canvas, frameConfig.screenMask)
+      : Promise.resolve(null)
   ])
   const finalLayout = getCompositionLayout({
     sourceWidth: options.sourceWidth || screenshot.width,
@@ -479,7 +527,8 @@ async function composeTransparentPng(options) {
     frameConfig,
     compositionLayout: finalLayout,
     backgroundColor: backgroundResult ? backgroundResult.color : null,
-    drawableExifOrientation
+    drawableExifOrientation,
+    screenMask
   })
 
   return {

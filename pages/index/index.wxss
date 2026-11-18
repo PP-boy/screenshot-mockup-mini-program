@@ -115,10 +115,96 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   border-radius: 44rpx;
   background:
     radial-gradient(circle at 50% 45%, rgba(132, 108, 246, 0.13), transparent 38%),
     #FBFBFD;
+}
+
+.showcase__screen-action-content,
+.safety-status {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.safety-status {
+  width: 82%;
+  min-height: 230rpx;
+  padding: 28rpx 24rpx;
+  border: 1rpx solid rgba(129, 119, 201, 0.18);
+  border-radius: 28rpx;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 12rpx 28rpx rgba(74, 65, 133, 0.08);
+}
+
+.safety-status__icon {
+  width: 54rpx;
+  height: 54rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(129, 119, 201, 0.12);
+  color: #8177C9;
+  font-size: 34rpx;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.safety-status__icon--checking {
+  background: transparent;
+}
+
+.safety-status__spinner {
+  width: 32rpx;
+  height: 32rpx;
+  border: 4rpx solid rgba(129, 119, 201, 0.22);
+  border-top-color: #8177C9;
+  border-radius: 50%;
+  animation: safety-spin 0.8s linear infinite;
+}
+
+.safety-status__title,
+.safety-status__progress,
+.safety-status__stage {
+  display: block;
+  max-width: 100%;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.safety-status__title {
+  margin-top: 20rpx;
+  color: #625AA6;
+  font-size: 27rpx;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.safety-status__progress {
+  margin-top: 8rpx;
+  color: #94949A;
+  font-size: 22rpx;
+  line-height: 1.5;
+}
+
+.safety-status__stage {
+  margin-top: 6rpx;
+  color: #8177C9;
+  font-size: 20rpx;
+  line-height: 1.5;
+}
+
+@keyframes safety-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .add-icon {
@@ -172,6 +258,7 @@
 .home-footer {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   min-height: 30px;
@@ -181,6 +268,10 @@
 }
 
 .privacy-note {
+  width: 100%;
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.6;
   color: #A1A1A7;
 }
 
@@ -254,4 +345,26 @@
     font-size: 19rpx;
   }
 
+  .safety-status {
+    width: 86%;
+    min-height: 208rpx;
+    padding: 24rpx 18rpx;
+  }
+
+  .safety-status__title {
+    font-size: 25rpx;
+  }
+
+  .safety-status__progress {
+    font-size: 20rpx;
+  }
+
+}
+.hero__subtitle {
+  display: block;
+  margin-top: 12px;
+  color: #77777D;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
 }

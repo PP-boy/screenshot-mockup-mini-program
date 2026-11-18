@@ -7,6 +7,9 @@ miniprogram_npm/
 
 # Product delivery package and internal review outputs
 _delivery_v1.2/
+_review/
+回滚备份/
+截图出片_最新审阅包.zip
 
 # Temporary files
 *.log
@@ -25,4 +28,3 @@ coverage/
 .cache/
 .parcel-cache/
 .eslintcache
-

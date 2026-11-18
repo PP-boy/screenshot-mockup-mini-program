@@ -20,7 +20,8 @@ const DEVICE_MODELS = [
     recommended: true,
     defaultColorId: 'silver',
     topOpeningType: 'dynamic-island',
-    hasOfficialAssets: true,
+    hasOfficialAssets: false,
+    assetsReady: true,
     canDisplay: true,
     canvas: {
       width: 853,
@@ -85,6 +86,7 @@ const DEVICE_MODELS = [
       }
     ]
   },
+  require('./iphone17-model'),
   {
     id: 'iphone-16',
     name: 'iPhone 16',
@@ -177,7 +179,7 @@ function getModelConfig(modelId) {
 
 function getAvailableModels() {
   return DEVICE_MODELS
-    .filter((model) => model.canDisplay && model.hasOfficialAssets)
+    .filter((model) => model.canDisplay && model.assetsReady)
     .map((model) => ({
       id: model.id,
       name: model.name,
@@ -190,7 +192,8 @@ function getAvailableModels() {
         id: color.id,
         name: color.name,
         value: color.value,
-        asset: color.asset
+        asset: color.asset,
+        assets: color.assets || null
       }))
     }))
 }
@@ -202,27 +205,58 @@ function getDefaultColorByModel() {
   }, {})
 }
 
-function getFrameConfig(modelId, colorId) {
+function getFrameConfig(modelId, colorId, orientation = 'portrait') {
   const model = getModelConfig(modelId)
-  if (!model || !model.canDisplay || !model.hasOfficialAssets) {
+  if (!model || !model.canDisplay || !model.assetsReady) {
     return null
   }
 
   const color = model.colors.find((item) => item.id === colorId)
-  if (!color || !color.screenRect || !color.screenRadius || !model.frameBounds) {
+  const normalizedOrientation = orientation === 'landscape'
+    ? 'landscape'
+    : 'portrait'
+  const orientationConfig = model.usesNativeOrientationAssets && model.orientations
+    ? model.orientations[normalizedOrientation]
+    : null
+  const canvas = orientationConfig ? orientationConfig.canvas : model.canvas
+  const screenRect = orientationConfig ? orientationConfig.screenRect : color && color.screenRect
+  const screenRadius = orientationConfig
+    ? orientationConfig.previewScreenRadius
+    : color && color.screenRadius
+  const frameBounds = orientationConfig ? orientationConfig.frameBounds : model.frameBounds
+  const asset = orientationConfig && color && color.assets
+    ? color.assets[normalizedOrientation]
+    : color && color.asset
+  if (!color || !asset || !screenRect || (!screenRadius && !(orientationConfig && orientationConfig.screenMask)) || !frameBounds) {
     return null
   }
 
   return {
     modelId: model.id,
     colorId,
-    canvas: model.canvas,
-    asset: color.asset,
+    orientation: normalizedOrientation,
+    orientationNative: Boolean(orientationConfig),
+    canvas,
+    asset,
+    screenMask: orientationConfig && color && color.screenMasks
+      ? color.screenMasks[normalizedOrientation]
+      : (orientationConfig ? orientationConfig.screenMask : null),
     screenBackground: color.screenBackground || '#FFFFFF',
-    screenRect: color.screenRect,
-    screenRadius: color.screenRadius,
-    frameBounds: model.frameBounds,
-    obstructionRect: model.obstructionRect,
+    screenRect,
+    screenRadius,
+    frameBounds,
+    obstructionRect: orientationConfig
+      ? orientationConfig.obstructionRect
+      : model.obstructionRect,
+    // 所有横屏样机统一以灵动岛在左侧的逆时针方向呈现：官方 iPhone 17
+    // 横屏素材原生如此，旧 17 Pro 机壳也按同一方向旋转，避免切换机型时
+    // 截图内容被翻转 180 度。
+    sourceRotation: orientationConfig
+      ? orientationConfig.sourceRotation
+      : 'counterclockwise',
+    longScreenshotRect: model.orientations
+      ? model.orientations.portrait.screenRect
+      : screenRect,
     topOpeningType: model.topOpeningType,
     safeGap: model.safeGap,
     layouts: model.layouts
@@ -278,11 +312,18 @@ function getPreviewFrameStyle(frameConfig) {
   ].join('; ')
 }
 
+function getPreviewDeviceStyle(frameConfig) {
+  if (!frameConfig) return ''
+  const bounds = frameConfig.frameBounds || frameConfig.canvas
+  return `aspect-ratio: ${bounds.width} / ${bounds.height}`
+}
+
 module.exports = {
   getAvailableModels,
   getDefaultColorByModel,
   getFrameConfig,
   getModelConfig,
   getPreviewFrameStyle,
+  getPreviewDeviceStyle,
   getPreviewScreenStyle
 }
