@@ -1,5 +1,12 @@
 const { getCloudEnvId } = require('./utils/cloud-config')
 
+function getSafeCloudInitErrorCode(error) {
+  const code = error && error.code
+  return typeof code === 'string' && /^[a-zA-Z0-9_.:-]{1,80}$/.test(code)
+    ? code
+    : 'unknown'
+}
+
 App({
   onLaunch() {
     const envId = getCloudEnvId()
@@ -16,10 +23,22 @@ App({
     try {
       if (envConfigured && cloudApiAvailable) {
         initInvoked = true
-        wx.cloud.init({
+        const initResult = wx.cloud.init({
           env: envId
         })
+        if (initResult && typeof initResult.catch === 'function') {
+          initResult.catch((error) => {
+            console.error('[cloud] init:failed', {
+              code: getSafeCloudInitErrorCode(error)
+            })
+          })
+        }
       }
+    } catch (error) {
+      // 云环境异常不能阻止本地页面启动；后续图片检测会明确报错，不会默认放行。
+      console.error('[cloud] init:failed', {
+        code: getSafeCloudInitErrorCode(error)
+      })
     } finally {
       console.log('[cloud] init:after', {
         envConfigured,

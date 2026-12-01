@@ -1,6 +1,11 @@
 const app = getApp()
 const { requirePrivacyConsent, isPrivacyError, showPrivacyError, openPrivacyContract } = require('../../utils/privacy')
-const { createImageRecord, replaceImageById } = require('../../utils/image-settings')
+const {
+  createImageRecord,
+  mergeSafetyResultImage,
+  replaceImageById
+} = require('../../utils/image-settings')
+const { chooseImages } = require('../../utils/image-picker')
 const {
   getHomeShareAppMessage,
   getHomeShareTimeline
@@ -31,7 +36,11 @@ function updateSelectedImageSafety(result) {
   if (!checkedImage || !checkedImage.id || !currentImages.some((image) => image.id === checkedImage.id)) {
     return currentImages
   }
-  const images = replaceImageById(currentImages, checkedImage)
+  const latestImage = currentImages.find((image) => image.id === checkedImage.id)
+  const images = replaceImageById(
+    currentImages,
+    mergeSafetyResultImage(latestImage, checkedImage)
+  )
   app.globalData.selectedImages = images
   return images
 }
@@ -154,15 +163,24 @@ Page({
   },
 
   onLoad() {
-    wx.showShareMenu({
-      menus: ['shareAppMessage', 'shareTimeline'],
-      success(res) {
-        console.log('[share] showShareMenu success', res)
-      },
-      fail(err) {
-        console.error('[share] showShareMenu fail', err)
+    try {
+      if (typeof wx.showShareMenu === 'function') {
+        wx.showShareMenu({
+          menus: ['shareAppMessage', 'shareTimeline'],
+          success(res) {
+            console.log('[share] showShareMenu success', res)
+          },
+          fail(err) {
+            console.error('[share] showShareMenu fail', err)
+          }
+        })
       }
-    })
+    } catch (error) {
+      // 分享入口不可用不应阻止首页和选图流程。
+      console.error('[share] showShareMenu error', {
+        code: (error && (error.code || error.errMsg)) || 'unknown'
+      })
+    }
 
     try {
       const windowInfo = wx.getWindowInfo()
@@ -190,13 +208,10 @@ Page({
       return
     }
 
-    wx.chooseMedia({
+    chooseImages(wx, {
       count: 9,
-      mediaType: ['image'],
-      sourceType: ['album'],
-      sizeType: ['original'],
-      success: (result) => {
-        const images = (result.tempFiles || []).slice(0, 9).map(createImageRecord)
+      success: (files) => {
+        const images = files.slice(0, 9).map(createImageRecord)
 
         if (!images.length) {
           this.setData({ isChoosing: false })

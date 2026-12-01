@@ -15,7 +15,6 @@
       </view>
       <view class="preview-badge preview-badge--transparent">透明背景</view>
       <view class="preview-glow"></view>
-
       <view
         wx:if="{{currentImage && showRealFrame}}"
         class="real-device real-device--{{orientation}} real-device--rotation-{{landscapeFrameRotation}} {{usesNativeOrientationAsset ? 'real-device--native-orientation' : ''}}"
@@ -34,14 +33,24 @@
           ></image>
         </view>
         <image
+          wx:for="{{frameLayers}}"
+          wx:key="asset"
           class="real-device__frame"
-          src="{{currentFrameAsset}}"
+          src="{{item.asset}}"
           mode="scaleToFill"
-          style="{{currentFrameStyle}}"
+          style="{{currentFrameStyle}}; opacity: {{item.asset === currentFrameAsset ? 1 : 0}};"
+          data-request-id="{{item.id}}"
+          data-frame-asset="{{item.asset}}"
+          bindload="onPendingFrameLoad"
+          binderror="onPendingFrameError"
         ></image>
       </view>
       <view wx:if="{{currentSafetyText}}" class="preview-safety preview-safety--{{currentSafetyState}}">
         {{currentSafetyText}}
+      </view>
+      <view wx:if="{{showFrameSwitchProgress}}" class="preview-frame-loading" role="status" aria-live="polite">
+        <view class="preview-frame-loading__spinner"></view>
+        <text>{{frameSwitchText}}</text>
       </view>
     </view>
 
@@ -68,7 +77,7 @@
       <view class="filmstrip-divider"></view>
       <view class="filmstrip-actions">
         <view
-          class="filmstrip-action {{isChoosingMore || isCheckingSafety ? 'filmstrip-action--disabled' : ''}}"
+          class="filmstrip-action {{isChoosingMore || images.length >= 9 ? 'filmstrip-action--disabled' : ''}}"
           bindtap="addImages"
           role="button"
           aria-label="添加图片"
@@ -127,6 +136,15 @@
         <button class="tool-button {{activeTool === 'fit' ? 'tool-button--active' : ''}}" data-tool="fit" bindtap="selectTool">
           <view class="tool-icon tool-icon--fit">↗</view>
           <text>适配</text>
+        </button>
+        <button
+          class="tool-button tool-button--crop {{hasCurrentCrop ? 'tool-button--crop-applied' : ''}}"
+          bindtap="openCropEditor"
+          disabled="{{!images.length || isSaving || isPreparingCrop}}"
+          aria-label="{{hasCurrentCrop ? '调整当前图片裁切' : '裁切当前图片'}}"
+        >
+          <view class="tool-icon tool-icon--crop"></view>
+          <text>裁切</text>
         </button>
       </view>
 
@@ -211,11 +229,6 @@
 
   <view class="save-area">
     <view class="save-actions">
-      <button
-        class="secondary-crop {{!images.length ? 'secondary-crop--disabled' : ''}}"
-        bindtap="openCropEditor"
-        disabled="{{!images.length || isSaving || isPreparingCrop}}"
-      ><text class="save-action__label">{{isPreparingCrop ? '正在生成…' : (hasCurrentCrop ? '调整裁切' : '裁切成片')}}</text></button>
       <button
         class="primary-save {{!images.length ? 'primary-save--disabled' : ''}}"
         bindtap="saveCurrentImage"

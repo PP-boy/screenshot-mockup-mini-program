@@ -47,7 +47,7 @@ function captureSafetyEvents(run) {
     })
 }
 
-function createPage({ checkImagesSafetyIndividually }) {
+function createPage({ checkImagesSafetyIndividually, showShareMenu }) {
   const filename = path.join(root, 'pages/index/index.js')
   let definition = null
   const app = {
@@ -58,15 +58,16 @@ function createPage({ checkImagesSafetyIndividually }) {
     }
   }
   const wxApi = {
-    showShareMenu() {},
+    showShareMenu: showShareMenu || (() => {}),
     getWindowInfo() {
       return { statusBarHeight: 20 }
     },
-    chooseMedia(options) {
+    chooseImage(options) {
       options.success({
+        tempFilePaths: ['local-test-a.png', 'local-test-b.png'],
         tempFiles: [
-          { tempFilePath: 'local-test-a.png', size: 100 },
-          { tempFilePath: 'local-test-b.png', size: 100 }
+          { path: 'local-test-a.png', size: 100 },
+          { path: 'local-test-b.png', size: 100 }
         ]
       })
     },
@@ -444,9 +445,23 @@ async function testHomeStartsBackgroundSafetyImmediately() {
   equal(successPage.__app.globalData.selectedImages.length, 2, '选图后必须立即保留全部本地图片')
   check(successPage.__app.globalData.selectedImages.every((image) => image.contentSafetyStatus === 'pending'), '预览出现前安全状态必须是待检测，而不是默认通过')
   equal(successPage.__app.globalData.imageSafetyProgress.stage, 'preparing', '后台检测开始时必须发布准备阶段')
+  successPage.__app.globalData.selectedImages[0] = Object.assign(
+    {},
+    successPage.__app.globalData.selectedImages[0],
+    {
+      orientation: 'portrait',
+      cropSetting: {
+        signature: 'iphone-17:black:portrait:cover',
+        rect: { x: 0.1, y: 0, width: 0.25, height: 1 },
+        canonicalRect: { x: 0.1, y: 0, width: 0.25, height: 1 }
+      }
+    }
+  )
   releaseSuccess()
   await wait(5)
   check(successPage.__app.globalData.selectedImages.every((image) => image.contentSafetyStatus === 'pass'), '检测完成后必须逐张写回通过结果')
+  equal(successPage.__app.globalData.selectedImages[0].orientation, 'portrait', '检测晚返回不得覆盖用户已选方向')
+  equal(successPage.__app.globalData.selectedImages[0].cropSetting.rect.width, 0.25, '检测晚返回不得覆盖用户已确认裁切')
   check(successPage.__app.updates.some((update) => update.type === 'image-result'), '逐张结果必须通知编辑页，不能等待整批结束')
   equal(successPage.__app.globalData.imageSafetyProgress.pending, 0, '整批完成后不能残留待检测计数')
 }
@@ -458,11 +473,30 @@ function testStatusMarkupAndLayout() {
   const safetyStart = indexSource.indexOf('startBackgroundSafetyChecks(images, startedAt)', navigationStart)
   check(navigationStart !== -1 && safetyStart > navigationStart, '必须先导航到编辑页，再开始后台检测')
   check(indexSource.includes('map(createImageRecord)'), '图片初始安全状态必须由统一图片记录创建')
-  check(indexMarkup.includes('检测副本会临时上传，完成后删除；原图仅在本机合成。'), '页脚隐私说明必须与实际流程一致')
+  check(!indexMarkup.includes('iPhone 17 五色'), '首页不得把可扩展机型范围写死为当前机型数量')
+  check(!indexMarkup.includes('hero__subtitle'), '首页不得保留已删除的机型数量副标题容器')
+  check(!indexStyles.includes('.hero__subtitle'), '已删除的首页机型数量副标题不得保留无用样式')
+  check(indexMarkup.includes('检测副本临时上传，检测后请求删除；原图仅在本机合成。'), '页脚隐私说明必须与实际流程一致')
   check(indexStyles.includes('.safety-status'), '保留首页历史状态样式不会影响后台检测流程')
+  check(indexSource.includes('chooseImages(wx, {'), '首页应使用只选图片的兼容入口，避免 chooseMedia 在当前运行时卡住')
+  check(!indexSource.includes('wx.chooseMedia({'), '首页不应直接调用已复现超时的 chooseMedia')
+}
+
+function testHomeStillStartsWhenShareMenuRegistrationThrows() {
+  const previousError = console.error
+  console.error = () => {}
+  const page = createPage({
+    checkImagesSafetyIndividually: async (images) => images,
+    showShareMenu() {
+      throw new Error('unsupported share menu')
+    }
+  })
+  console.error = previousError
+  equal(page.data.statusBarHeight, 20, '分享菜单注册异常时首页仍应完成初始化')
 }
 
 testStatusMarkupAndLayout()
+testHomeStillStartsWhenShareMenuRegistrationThrows()
 testHomeStartsBackgroundSafetyImmediately()
   .then(testUploadAndCloudCheckStageOrder)
   .then(testSafetyTimingAndConcurrency)

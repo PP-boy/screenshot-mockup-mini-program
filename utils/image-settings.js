@@ -101,6 +101,11 @@ function mergeResolvedImageRecord(latestImage, resolvedImage) {
     return normalizeImageRecord(resolvedImage || latestImage || {})
   }
 
+  const hasLatestCropSetting = Object.prototype.hasOwnProperty.call(
+    latestImage,
+    'cropSetting'
+  )
+
   return normalizeImageRecord(Object.assign({}, latestImage, resolvedImage, {
     id: latestImage.id,
     orientation: isValidOrientation(latestImage.orientation)
@@ -108,8 +113,31 @@ function mergeResolvedImageRecord(latestImage, resolvedImage) {
       : resolvedImage.orientation,
     fitMode: isValidFitMode(latestImage.fitMode)
       ? latestImage.fitMode
-      : resolvedImage.fitMode
+      : resolvedImage.fitMode,
+    // 图片尺寸/EXIF 的异步读取可能晚于用户确认裁切。这里以最新页面
+    // 状态为准，既保留已确认裁切，也保留用户刚执行“恢复原图”的空值。
+    cropSetting: hasLatestCropSetting
+      ? latestImage.cropSetting
+      : resolvedImage.cropSetting
   }))
+}
+
+// 安全检测在后台执行。检测返回的 image 是选图时的快照，不能用它整条
+// 覆盖用户在等待期间完成的裁切、方向或适配设置。
+function mergeSafetyResultImage(latestImage, checkedImage) {
+  if (!latestImage || !checkedImage || latestImage.id !== checkedImage.id) {
+    return normalizeImageRecord(checkedImage || latestImage || {})
+  }
+
+  const merged = Object.assign({}, latestImage, {
+    contentSafetyStatus: checkedImage.contentSafetyStatus
+  })
+  if (checkedImage.contentSafetyErrorCode) {
+    merged.contentSafetyErrorCode = checkedImage.contentSafetyErrorCode
+  } else {
+    delete merged.contentSafetyErrorCode
+  }
+  return normalizeImageRecord(merged)
 }
 
 function applyOrientationToAll(images, orientation) {
@@ -144,6 +172,7 @@ module.exports = {
   isValidFitMode,
   isValidOrientation,
   mergeResolvedImageRecord,
+  mergeSafetyResultImage,
   normalizeImageList,
   normalizeImageRecord,
   replaceImageById,

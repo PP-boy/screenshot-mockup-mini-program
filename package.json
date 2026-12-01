@@ -1,0 +1,5 @@
+{
+	"devDependencies": {
+		"@napi-rs/canvas": "0.1.90"
+	}
+}

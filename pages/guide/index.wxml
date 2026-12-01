@@ -68,7 +68,7 @@
 
     <view class="guide-section privacy-section">
       <text class="guide-section__title">隐私处理说明</text>
-      <text class="guide-paragraph">选图前需阅读并同意隐私保护指引。原图在本机使用；为进行内容安全检测，会生成较小的检测副本并临时上传至微信云开发，由微信内容安全服务检测。检测结束后发起删除，不用于其他用途。检测通过后，预览、合成和透明 PNG 导出在本机完成，保存时需要相册权限。</text>
+      <text class="guide-paragraph">选图前需阅读并同意隐私保护指引。原图在本机使用；为进行内容安全检测，会生成较小的检测副本并临时上传至微信云开发，由微信内容安全服务检测。检测结束后请求删除云端副本；本地临时副本的主动清理可能失败，系统清理时机尚未确认。预览、合成和透明 PNG 导出在本机完成，保存时需要相册权限。</text>
       <text class="guide-paragraph">问题反馈不会自动附带你的原图或本地文件路径。</text>
       <button class="feedback-button" bindtap="showPrivacyContract">查看隐私保护指引</button>
     </view>

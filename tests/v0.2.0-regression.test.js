@@ -4,6 +4,7 @@ const path = require('path')
 const zlib = require('zlib')
 
 const imageSettings = require('../utils/image-settings')
+const imagePicker = require('../utils/image-picker')
 const deviceFrames = require('../utils/device-frames')
 const imageLayout = require('../utils/image-layout')
 const share = require('../utils/share')
@@ -127,7 +128,17 @@ function testPerImageSettings() {
   })
   check(firstImport.id !== secondImport.id, 'Imported images need unique IDs')
   equal(firstImport.orientation, null, 'Direction waits for EXIF-normalized dimensions')
-  equal(firstImport.fitMode, 'cover')
+  equal(firstImport.fitMode, 'cover', '新选图片必须默认铺满裁切')
+  equal(
+    imageSettings.normalizeImageRecord({ tempFilePath: 'legacy.png' }).fitMode,
+    'cover',
+    '旧会话缺少适配模式时也必须回退铺满裁切'
+  )
+  equal(
+    imageSettings.getImageExportSettings({ tempFilePath: 'invalid.png', fitMode: 'unknown' }).fitMode,
+    'cover',
+    '无效适配模式导出时不得回退完整留白'
+  )
 
   const images = [
     imageSettings.normalizeImageRecord(Object.assign({}, firstImport, {
@@ -197,6 +208,74 @@ function testPerImageSettings() {
   equal(mergedResolution.orientation, 'portrait', 'Latest manual direction wins')
   equal(mergedResolution.fitMode, 'safe', 'Latest manual fit mode wins')
   equal(mergedResolution.rawWidth, 200, 'Resolved metadata is retained')
+
+  const latestCroppedImage = Object.assign({}, firstImport, {
+    orientation: 'portrait',
+    fitMode: 'cover',
+    cropSetting: {
+      signature: 'iphone-17:black:portrait:cover',
+      rect: { x: 0.1, y: 0, width: 0.25, height: 1 },
+      canonicalRect: { x: 0.1, y: 0, width: 0.25, height: 1 }
+    }
+  })
+  const delayedSafetyResult = Object.assign({}, firstImport, {
+    contentSafetyStatus: 'pass'
+  })
+  const mergedSafety = imageSettings.mergeSafetyResultImage(
+    latestCroppedImage,
+    delayedSafetyResult
+  )
+  equal(mergedSafety.contentSafetyStatus, 'pass', '安全检测晚返回仍要写入通过状态')
+  deepEqual(mergedSafety.cropSetting, latestCroppedImage.cropSetting, '安全检测晚返回不得覆盖已确认裁切')
+  equal(mergedSafety.orientation, 'portrait', '安全检测晚返回不得覆盖已选方向')
+  equal(mergedSafety.fitMode, 'cover', '安全检测晚返回不得覆盖适配模式')
+
+  const latestRestoredImage = Object.assign({}, latestCroppedImage, {
+    cropSetting: null
+  })
+  const staleResolvedCrop = Object.assign({}, delayedResolution, {
+    cropSetting: latestCroppedImage.cropSetting
+  })
+  const mergedRestoredCrop = imageSettings.mergeResolvedImageRecord(
+    latestRestoredImage,
+    staleResolvedCrop
+  )
+  equal(
+    mergedRestoredCrop.cropSetting,
+    null,
+    '恢复原图后，晚到的旧图片信息不得重新写回已清除的裁切'
+  )
+}
+
+function testImagePickerCompatibility() {
+  const files = imagePicker.normalizeChosenImageFiles({
+    tempFilePaths: ['first.png', 'second.png'],
+    tempFiles: [
+      { path: 'first.png', size: 10 },
+      { tempFilePath: 'second.png', size: 20 }
+    ]
+  })
+  deepEqual(files.map((file) => file.tempFilePath), ['first.png', 'second.png'])
+
+  let chosenWith = ''
+  imagePicker.chooseImages({
+    chooseImage(options) {
+      chosenWith = 'chooseImage'
+      equal(options.count, 9)
+      deepEqual(options.sourceType, ['album'])
+      deepEqual(options.sizeType, ['original'])
+      options.success({ tempFilePaths: ['picked.png'] })
+    },
+    chooseMedia() {
+      chosenWith = 'chooseMedia'
+    }
+  }, {
+    count: 9,
+    success(result) {
+      equal(result[0].tempFilePath, 'picked.png')
+    }
+  })
+  equal(chosenWith, 'chooseImage', '图片专用入口应优先使用当前运行时更稳定的 chooseImage')
 }
 
 function testDeviceConfiguration() {
@@ -288,6 +367,8 @@ function testProjectIntegration() {
   check(editorSource.includes('prepareLandscapeExportCanvas'))
   check(editorSource.includes('resolvePendingImageSettings(decoratedImages, currentImage.id)'))
   check(editorSource.includes('mergeResolvedImageRecord(latestImage, resolvedImage)'))
+  check(editorSource.includes('mergeSafetyResultImage(latestImage, image)'))
+  check(readProjectFile('pages/index/index.js').includes('mergeSafetyResultImage(latestImage, checkedImage)'))
 
   const guideMarkup = readProjectFile('pages/guide/index.wxml')
   equal((guideMarkup.match(/open-type="contact"/g) || []).length, 1)
@@ -324,6 +405,11 @@ function testProjectIntegration() {
   check(projectConfig.packOptions.ignore.some((item) => (
     item.type === 'folder' && item.value === 'tests'
   )), 'Tests directory must be excluded from the mini program package')
+  equal(
+    projectConfig.setting.ignoreDevUnusedFiles,
+    false,
+    '分包运行时引用的共享编辑页文件不能被构建器按未使用文件排除'
+  )
 }
 
 function testPngExportConfiguration() {
@@ -617,13 +703,15 @@ function testImageSafetyConfiguration() {
   check(editorSource.includes('isImageSafetyPassed'))
   check(editorSource.includes('有图片未通过安全检测，请删除或重选'))
   check(editorSource.includes('isCheckingSafety'))
-  check(editorSource.includes('this.data.isChoosingMore ||'))
-  check(editorSource.includes('this.data.isCheckingSafety'))
+  check(editorSource.includes('this.data.isChoosingMore'))
+  check(!editorSource.slice(editorAddStart, editorAddEnd).includes('this.data.isCheckingSafety'))
+  check(editorSource.includes('queueEditorSafetyChecks(additions, Date.now())'))
+  check(editorSource.includes('editorSafetyQueueTail'))
   check(editorSource.includes('const pending = images.filter'))
   check(editorSource.includes('saveSafetyText'))
-  check(homeMarkup.includes('检测副本会临时上传，完成后删除；原图仅在本机合成。'))
+  check(homeMarkup.includes('检测副本临时上传，检测后请求删除；原图仅在本机合成。'))
   check(guideMarkup.includes('临时上传至微信云开发，由微信内容安全服务检测'))
-  check(guideMarkup.includes('检测结束后发起删除'))
+  check(guideMarkup.includes('检测结束后请求删除云端副本'))
   check(safetySource.includes('cloud.uploadFile'))
   check(safetySource.includes('cloud.callFunction'))
   check(safetySource.includes('cloud.deleteFile'))
@@ -1257,6 +1345,7 @@ async function testFileValidationCompatibilityRuntime() {
 }
 
 testPerImageSettings()
+testImagePickerCompatibility()
 testDeviceConfiguration()
 testProjectIntegration()
 testPngExportConfiguration()

@@ -13,6 +13,10 @@
         "type": "folder"
       },
       {
+        "value": "node_modules",
+        "type": "folder"
+      },
+      {
         "value": "_review",
         "type": "folder"
       },
@@ -59,7 +63,8 @@
     "swc": false,
     "disableSWC": true,
     "disableUseStrict": false,
-    "useCompilerPlugins": false
+    "useCompilerPlugins": false,
+    "ignoreDevUnusedFiles": false
   },
   "condition": {},
   "editorSetting": {

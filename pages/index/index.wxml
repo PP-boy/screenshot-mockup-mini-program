@@ -6,7 +6,6 @@
   <view class="home-main">
     <view class="hero">
       <text class="hero__title">让截图，更像一张作品</text>
-      <text class="hero__subtitle">iPhone 17 五色 · 17 Pro 三色 · 透明 PNG</text>
     </view>
 
     <button
@@ -46,7 +45,7 @@
     </button>
 
     <view class="home-footer">
-      <text class="privacy-note">检测副本会临时上传，完成后删除；原图仅在本机合成。</text>
+      <text class="privacy-note">检测副本临时上传，检测后请求删除；原图仅在本机合成。</text>
       <text
         class="guide-button"
         bindtap="showGuide"

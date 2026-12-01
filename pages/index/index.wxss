@@ -360,11 +360,3 @@
   }
 
 }
-.hero__subtitle {
-  display: block;
-  margin-top: 12px;
-  color: #77777D;
-  font-size: 12px;
-  line-height: 1.6;
-  text-align: center;
-}

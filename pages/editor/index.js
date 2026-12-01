@@ -30,11 +30,13 @@ const {
   createImageRecord,
   getImageExportSettings,
   mergeResolvedImageRecord,
+  mergeSafetyResultImage,
   normalizeImageList,
   normalizeImageRecord,
   replaceImageById,
   updateImageAtIndex
 } = require('../../utils/image-settings')
+const { chooseImages } = require('../../utils/image-picker')
 const {
   createCropSignature,
   getCropSettingForSignature,
@@ -53,7 +55,8 @@ const {
   isImageSafetyPassed
 } = require('../../utils/image-safety')
 const { requirePrivacyConsent, isPrivacyError, showPrivacyError } = require('../../utils/privacy')
-const { getIphone17EditorRoute } = require('../../utils/iphone17-editor-routes')
+const { COLORS: IPHONE17_COLORS } = require('../../utils/iphone17-editor-routes')
+const { prepareIphone17Color } = require('../../utils/iphone17-frame-cache')
 
 const SAVE_SUCCESS_NOTICE_STORAGE_KEY = 'screenshot_shell.save_success_original_read_v1'
 const MODELS = getAvailableModels()
@@ -77,6 +80,7 @@ function getFrameViewState(modelId, colorId, orientation) {
     viewData: {
       showRealFrame: Boolean(frameConfig && currentFrameAsset),
       currentFrameAsset,
+      frameLayers: [{ asset: currentFrameAsset, id: 0 }],
       usesNativeOrientationAsset: Boolean(
         frameConfig && frameConfig.orientationNative
       ),
@@ -123,6 +127,7 @@ function createEditorPage(options = {}) {
     activeTool: 'model',
     showRealFrame: true,
     currentFrameAsset: DEFAULT_FRAME_CONFIG.asset,
+    frameLayers: [{ asset: DEFAULT_FRAME_CONFIG.asset, id: 0 }],
     usesNativeOrientationAsset: Boolean(DEFAULT_FRAME_CONFIG.orientationNative),
     currentFrameStyle: getPreviewFrameStyle(DEFAULT_FRAME_CONFIG),
     currentDeviceStyle: getPreviewDeviceStyle(DEFAULT_FRAME_CONFIG),
@@ -140,6 +145,12 @@ function createEditorPage(options = {}) {
     saveSafetyText: '',
     isPreparingCrop: false,
     isSaving: false,
+    isFrameSwitching: false,
+    showFrameSwitchProgress: false,
+    frameSwitchText: '',
+    pendingFrameAsset: '',
+    pendingFrames: [],
+    pendingFrameRequestId: 0,
     hasCurrentCrop: false,
     showSaveSuccessModal: false
   },
@@ -163,6 +174,7 @@ function createEditorPage(options = {}) {
       app.globalData.selectedImages || [],
       app.globalData.imageSafetyProgress
     )
+    this.prewarmIphone17Colors()
   },
 
   loadSaveSuccessNoticeState() {
@@ -178,11 +190,14 @@ function createEditorPage(options = {}) {
   },
 
   onUnload() {
+    this.frameWarmupStopped = true
     if (typeof this.unsubscribeSafetyUpdates === 'function') {
       this.unsubscribeSafetyUpdates()
       this.unsubscribeSafetyUpdates = null
     }
     this.previewRequestId = (this.previewRequestId || 0) + 1
+    // 防止尚未完成的分包加载在页面销毁后回写一个已经不可见的编辑页。
+    this.cancelFrameSwitch()
     this.exportCanvas = null
     this.landscapeExportCanvas = null
     this.previewSampleCanvas = null
@@ -301,7 +316,12 @@ function createEditorPage(options = {}) {
   },
 
   updateGlobalSafetyImage(image) {
-    const images = replaceImageById(app.globalData.selectedImages || [], image)
+    const currentImages = app.globalData.selectedImages || []
+    const latestImage = currentImages.find((item) => item && item.id === image.id)
+    const images = replaceImageById(
+      currentImages,
+      mergeSafetyResultImage(latestImage, image)
+    )
     app.globalData.selectedImages = images
     return images
   },
@@ -826,8 +846,17 @@ function createEditorPage(options = {}) {
     try {
       const canvas = await this.prepareExportCanvas()
       const output = await this.composeImageForOutput(currentImage, canvas)
+      // 样机生成包含异步的图片尺寸读取与 Canvas 绘制。返回的 image 可能是
+      // 操作开始前的快照，不能直接覆盖用户已经确认的逐图裁切设置。
+      const latestCurrentImage = this.data.images.find((image) => (
+        image && image.id === currentImage.id
+      ))
+      const resolvedCurrentImage = mergeResolvedImageRecord(
+        latestCurrentImage,
+        output.image
+      )
       const allImages = this.decorateCropStates(
-        replaceImageById(this.data.images, output.image)
+        replaceImageById(this.data.images, resolvedCurrentImage)
       )
       app.globalData.selectedImages = allImages
       this.setData({
@@ -1871,8 +1900,7 @@ function createEditorPage(options = {}) {
     if (
       this.data.isSaving ||
       this.data.isPreparingCrop ||
-      this.data.isChoosingMore ||
-      this.data.isCheckingSafety
+      this.data.isChoosingMore
     ) {
       return
     }
@@ -1896,13 +1924,10 @@ function createEditorPage(options = {}) {
       return
     }
 
-    wx.chooseMedia({
+    chooseImages(wx, {
       count: remaining,
-      mediaType: ['image'],
-      sourceType: ['album'],
-      sizeType: ['original'],
-      success: (result) => {
-        const additions = (result.tempFiles || []).slice(0, remaining).map(createImageRecord)
+      success: (files) => {
+        const additions = files.slice(0, remaining).map(createImageRecord)
 
         if (!additions.length) {
           this.setData({
@@ -1925,7 +1950,7 @@ function createEditorPage(options = {}) {
           pending: additions.length,
           stage: 'preparing'
         })
-        this.startEditorSafetyChecks(additions, Date.now())
+        this.queueEditorSafetyChecks(additions, Date.now())
       },
       fail: (error) => {
         const message = error && error.errMsg ? error.errMsg : ''
@@ -1944,6 +1969,17 @@ function createEditorPage(options = {}) {
       },
       complete: () => {}
     })
+  },
+
+  // 追加图片会马上显示在编辑器中；检测任务按批次串行，沿用单批检测原有的
+  // 云端并发限制，避免用户连续添加时无意扩大内容安全调用并发。
+  queueEditorSafetyChecks(images, startedAt) {
+    const previous = this.editorSafetyQueueTail || Promise.resolve()
+    const current = previous
+      .catch(() => null)
+      .then(() => this.startEditorSafetyChecks(images, startedAt))
+    this.editorSafetyQueueTail = current.catch(() => null)
+    return current
   },
 
   startEditorSafetyChecks(images, startedAt) {
@@ -2078,7 +2114,7 @@ function createEditorPage(options = {}) {
   },
 
   switchModel(event) {
-    if (this.data.isSaving || this.data.isPreparingCrop) return
+    if (this.data.isSaving || this.data.isPreparingCrop || this.isFrameRedirecting) return
     const index = Number(event.currentTarget.dataset.index)
     const currentModel = MODELS[index]
     if (!currentModel) {
@@ -2091,6 +2127,44 @@ function createEditorPage(options = {}) {
       color.id === preferredColorId
     )) || currentModel.colors[0]
     const activeColorId = activeColor.id
+    if (currentModel.id === 'iphone-17') {
+      return this.prepareIphone17FrameSwitch(activeColorId, () => {
+        this.commitModelSelection(index, currentModel, activeColorId)
+      })
+    }
+    return this.prepareProFrameSwitch(currentModel.id, activeColorId, () => {
+      this.commitModelSelection(index, currentModel, activeColorId)
+    })
+  },
+
+  switchColor(event) {
+    if (this.data.isSaving || this.data.isPreparingCrop || this.isFrameRedirecting) return
+    const activeColorId = event.currentTarget.dataset.color
+    let activeColor = null
+    for (let index = 0; index < this.data.colorOptions.length; index += 1) {
+      if (this.data.colorOptions[index].id === activeColorId) {
+        activeColor = this.data.colorOptions[index]
+        break
+      }
+    }
+    if (!activeColor) {
+      return
+    }
+    if (activeColorId === this.data.activeColorId) {
+      this.cancelFrameSwitch()
+      return
+    }
+    if (this.data.currentModel.id === 'iphone-17') {
+      return this.prepareIphone17FrameSwitch(activeColorId, () => {
+        this.commitColorSelection(activeColorId)
+      })
+    }
+    return this.prepareProFrameSwitch(this.data.currentModel.id, activeColorId, () => {
+      this.commitColorSelection(activeColorId)
+    })
+  },
+
+  commitModelSelection(index, currentModel, activeColorId) {
     const frameView = getFrameViewState(
       currentModel.id,
       activeColorId,
@@ -2112,6 +2186,8 @@ function createEditorPage(options = {}) {
       selectedColorByModel,
       images,
       currentImage: images[this.data.currentIndex],
+      isFrameSwitching: false,
+      frameSwitchText: '',
       hasCurrentCrop: Boolean(
         images[this.data.currentIndex] && images[this.data.currentIndex].cropActive
       )
@@ -2120,26 +2196,7 @@ function createEditorPage(options = {}) {
     })
   },
 
-  switchColor(event) {
-    if (this.data.isSaving || this.data.isPreparingCrop) return
-    const activeColorId = event.currentTarget.dataset.color
-    let activeColor = null
-    for (let index = 0; index < this.data.colorOptions.length; index += 1) {
-      if (this.data.colorOptions[index].id === activeColorId) {
-        activeColor = this.data.colorOptions[index]
-        break
-      }
-    }
-    if (!activeColor) {
-      return
-    }
-    if (
-      this.data.currentModel.id === 'iphone-17' &&
-      activeColorId !== fixedIphone17ColorId
-    ) {
-      this.openIphone17ColorPackage(activeColorId)
-      return
-    }
+  commitColorSelection(activeColorId) {
     const frameView = getFrameViewState(
       this.data.currentModel.id,
       activeColorId,
@@ -2158,6 +2215,8 @@ function createEditorPage(options = {}) {
       selectedColorByModel,
       images,
       currentImage: images[this.data.currentIndex],
+      isFrameSwitching: false,
+      frameSwitchText: '',
       hasCurrentCrop: Boolean(
         images[this.data.currentIndex] && images[this.data.currentIndex].cropActive
       )
@@ -2166,30 +2225,158 @@ function createEditorPage(options = {}) {
     })
   },
 
-  openIphone17ColorPackage(colorId) {
-    const route = getIphone17EditorRoute(colorId)
-    if (!route) return
-    const selectedColorByModel = Object.assign({}, this.data.selectedColorByModel, {
-      'iphone-17': colorId
-    })
-    app.globalData.editorSession = {
-      modelId: 'iphone-17',
-      colorId,
-      currentIndex: this.data.currentIndex,
-      orientation: this.data.orientation,
-      activeTool: this.data.activeTool,
-      selectedColorByModel
+  cancelFrameSwitch() {
+    this.frameSwitchRequestId = (this.frameSwitchRequestId || 0) + 1
+    if (this.pendingFrameSwitch) {
+      clearTimeout(this.pendingFrameSwitch.timer)
+      clearTimeout(this.pendingFrameSwitch.progressTimer)
+      this.pendingFrameSwitch.resolve(false)
+      this.pendingFrameSwitch = null
     }
-    wx.redirectTo({
-      url: route,
-      fail: () => {
-        app.globalData.editorSession = null
-        wx.showToast({
-          title: '切换颜色失败，请重试',
-          icon: 'none'
+    if (this.data.isFrameSwitching) {
+      this.setData({
+        isFrameSwitching: false,
+        showFrameSwitchProgress: false,
+        frameSwitchText: '',
+        pendingFrameAsset: '',
+        pendingFrames: [],
+        frameLayers: [{ asset: this.data.currentFrameAsset, id: 0 }]
+      })
+    }
+  },
+
+  prepareProFrameSwitch(modelId, colorId, onReady) {
+    return this.prepareFrameSwitch(modelId, colorId, onReady)
+  },
+
+  prepareFrameSwitch(modelId, colorId, onReady, prepareResources) {
+    this.cancelFrameSwitch()
+    const requestId = this.frameSwitchRequestId
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.finishPendingFrame(requestId, false, 'timeout'), 12000)
+      const progressTimer = setTimeout(() => {
+        if (this.pendingFrameSwitch && this.pendingFrameSwitch.requestId === requestId) {
+          this.setData({ showFrameSwitchProgress: true })
+        }
+      }, 150)
+      this.pendingFrameSwitch = { requestId, modelId, colorId, onReady, resolve, timer, progressTimer, startedAt: Date.now() }
+      this.logFrameSwitch('start', requestId)
+      this.setData({
+        isFrameSwitching: true,
+        showFrameSwitchProgress: false,
+        frameSwitchText: '正在加载机型颜色',
+        pendingFrameRequestId: requestId
+      })
+      const ready = () => this.stagePendingFrame(requestId)
+      if (prepareResources) {
+        prepareResources().then(ready, (error) => {
+          // 仅输出固定类别，禁止将模块/文件完整路径带入日志。
+          const message = String(typeof error === 'string' ? error : error && (error.message || error.errMsg) || '')
+          if (isDevelopmentEnvironment()) {
+            console.log('[frame-switch]', { stage: 'resource-error', reason: message
+              .replace(/\S*[/\\]\S*/g, '[path]').replace(/["'][^"']*["']/g, '[detail]')
+              .replace(/\S*\.(png|js)\S*/gi, '[resource]').slice(0, 160) })
+          }
+          const reason = /^frame-[a-z-]+$/.test(message) ? message
+            : /not defined|not found|is not a function/i.test(message) ? 'module-unavailable' : 'resource-failed'
+          this.finishPendingFrame(requestId, false, reason)
         })
-      }
+      } else ready()
     })
+  },
+
+  stagePendingFrame(requestId) {
+    const pending = this.pendingFrameSwitch
+    if (!pending || pending.requestId !== requestId) return
+    const frame = getFrameConfig(pending.modelId, pending.colorId, this.data.orientation)
+    pending.orientation = this.data.orientation
+    if (frame.asset === this.data.currentFrameAsset) {
+      this.finishPendingFrame(requestId, true, 'current-frame')
+      return
+    }
+    this.setData({
+      pendingFrameAsset: frame.asset,
+      pendingFrames: [{ id: requestId, asset: frame.asset }],
+      frameLayers: [
+        { asset: this.data.currentFrameAsset, id: 0 },
+        { asset: frame.asset, id: requestId }
+      ],
+      pendingFrameRequestId: requestId
+    })
+  },
+
+  onPendingFrameLoad(event) {
+    const requestId = Number(event.currentTarget.dataset.requestId)
+    if (event.currentTarget.dataset.frameAsset && event.currentTarget.dataset.frameAsset !== this.data.pendingFrameAsset) return
+    this.logFrameSwitch('image-load', requestId)
+    this.finishPendingFrame(requestId, true, 'image-load')
+  },
+
+  onPendingFrameError(event) {
+    const requestId = Number(event.currentTarget.dataset.requestId)
+    if (event.currentTarget.dataset.frameAsset && event.currentTarget.dataset.frameAsset !== this.data.pendingFrameAsset) return
+    // 不输出完整 errMsg，其中可能含设备文件路径。
+    const message = String(event.detail && event.detail.errMsg || '').toLowerCase()
+    const reason = /not found|no such|not exist/.test(message) ? 'not-found'
+      : /permission|denied/.test(message) ? 'permission-denied'
+      : /decode|format/.test(message) ? 'decode-error' : 'image-error'
+    this.logFrameSwitch(reason, requestId)
+    this.finishPendingFrame(requestId, false, reason)
+  },
+
+  logFrameSwitch(stage, requestId) {
+    if (!isDevelopmentEnvironment()) return
+    const pending = this.pendingFrameSwitch
+    console.log('[frame-switch]', {
+      stage,
+      requestId: Number.isFinite(requestId) ? requestId : 'invalid',
+      currentRequestId: this.frameSwitchRequestId,
+      elapsedMs: pending ? Date.now() - pending.startedAt
+        : this.frameSwitchStartedAt ? Date.now() - this.frameSwitchStartedAt : 0
+    })
+  },
+
+  finishPendingFrame(requestId, success, reason) {
+    const pending = this.pendingFrameSwitch
+    if (!pending || pending.requestId !== requestId || requestId !== this.frameSwitchRequestId) return
+    if (success && pending.orientation !== this.data.orientation) {
+      // 等待期间用户仍可切方向；加载当前方向的机壳后才提交颜色。
+      this.stagePendingFrame(requestId)
+      return
+    }
+    this.logFrameSwitch(success ? 'success' : (reason || 'failed'), requestId)
+    clearTimeout(pending.timer)
+    clearTimeout(pending.progressTimer)
+    this.pendingFrameSwitch = null
+    if (success) pending.onReady()
+    this.setData({
+      isFrameSwitching: false, showFrameSwitchProgress: false,
+      frameSwitchText: '', pendingFrameAsset: '', pendingFrames: [],
+      frameLayers: [{ asset: this.data.currentFrameAsset, id: 0 }]
+    })
+    if (!success) wx.showToast({ title: '切换颜色失败，请重试', icon: 'none' })
+    pending.resolve(success)
+  },
+
+  prepareIphone17FrameSwitch(colorId, onReady) {
+    return this.prepareFrameSwitch('iphone-17', colorId, onReady, () => prepareIphone17Color(colorId))
+  },
+
+  prewarmIphone17Colors() {
+    // 顺序预取，避免同时下载五个分包；不占内容安全服务的并发预算。
+    // 所有 Promise 均处理失败，离页后不再启动后续颜色；前台点击可复用进行中的准备。
+    const colors = [fixedIphone17ColorId].concat(IPHONE17_COLORS.filter(color => color !== fixedIphone17ColorId))
+    this.frameWarmupStopped = false
+    let sequence = Promise.resolve()
+    colors.forEach((color) => {
+      sequence = sequence.then(() => {
+        if (this.frameWarmupStopped) return
+        return prepareIphone17Color(color).catch(() => {
+          this.logFrameSwitch('warmup-failed', this.frameSwitchRequestId)
+        })
+      })
+    })
+    this.frameWarmupPromise = sequence
   },
 
   switchOrientation(event) {

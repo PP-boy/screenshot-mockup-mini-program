@@ -205,6 +205,8 @@ function getDefaultColorByModel() {
   }, {})
 }
 
+const { resolveFrameResourcePath } = require('./frame-resource-paths')
+
 function getFrameConfig(modelId, colorId, orientation = 'portrait') {
   const model = getModelConfig(modelId)
   if (!model || !model.canDisplay || !model.assetsReady) {
@@ -237,10 +239,10 @@ function getFrameConfig(modelId, colorId, orientation = 'portrait') {
     orientation: normalizedOrientation,
     orientationNative: Boolean(orientationConfig),
     canvas,
-    asset,
-    screenMask: orientationConfig && color && color.screenMasks
+    asset: resolveFrameResourcePath(asset),
+    screenMask: resolveFrameResourcePath(orientationConfig && color && color.screenMasks
       ? color.screenMasks[normalizedOrientation]
-      : (orientationConfig ? orientationConfig.screenMask : null),
+      : (orientationConfig ? orientationConfig.screenMask : null)),
     screenBackground: color.screenBackground || '#FFFFFF',
     screenRect,
     screenRadius,

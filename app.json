@@ -35,6 +35,12 @@
       "pages": ["pages/crop/index"]
     }
   ],
+  "preloadRule": {
+    "pages/index/index": {
+      "network": "all",
+      "packages": ["iphone17-black"]
+    }
+  },
   "window": {
     "navigationBarTextStyle": "black",
     "navigationBarTitleText": "艾酱截图出片",

@@ -199,7 +199,8 @@ const editorSource = fs.readFileSync(
   'utf8'
 )
 check(editorMarkup.includes('bindtap="openCropEditor"'), '裁切为用户主动点击的可选入口')
-check(editorMarkup.includes("hasCurrentCrop ? '调整裁切' : '裁切成片'"), '已裁切图片可再次调整')
+check(editorMarkup.includes('tool-button--crop'), '裁切入口归入编辑工具栏')
+check(editorMarkup.includes("hasCurrentCrop ? '调整当前图片裁切' : '裁切当前图片'"), '已裁切图片的裁切入口提供调整语义')
 check(editorSource.includes('resolveCropExportRect('), '导出时按逐图裁切设置生成')
 check(editorSource.includes('getPreviewCropStyle('), '编辑页预览也必须按逐图裁切设置裁剪')
 check(editorSource.includes('image.cropSetting'), '每张图片独立保存裁切设置')

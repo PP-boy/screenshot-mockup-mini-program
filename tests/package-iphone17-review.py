@@ -20,6 +20,7 @@ DOCS = ROOT / "_review" / "current-delivery-docs"
 RESULTS = ROOT / "_review" / "current-results"
 OFFICIAL = ROOT / "_review" / "2026-10-18-iphone17-official"
 OLD_RESULTS = ROOT / "_review" / "2026-10-18-iphone17" / "rendered"
+CURRENT_EVIDENCE = ROOT / "_review" / "current-evidence"
 
 DEFAULT_NODE = Path(
     "/Users/pp/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node"
@@ -71,9 +72,12 @@ def collect_source_files() -> list[Path]:
     files = [
         ROOT / ".gitignore",
         ROOT / "AGENTS.md",
+        ROOT / "README.md",
         ROOT / "app.js",
         ROOT / "app.json",
         ROOT / "app.wxss",
+        ROOT / "package.json",
+        ROOT / "pnpm-lock.yaml",
         ROOT / "project.config.json",
         ROOT / "sitemap.json",
     ]
@@ -87,9 +91,12 @@ def collect_source_files() -> list[Path]:
         "generate-iphone17-frames.js",
         "iphone17-render.test.js",
         "iphone17-flow.test.js",
+        "iphone17-frame-cache.test.js",
         "crop-settings.test.js",
         "editor-footer-actions.test.js",
         "home-safety-status.test.js",
+        "app-startup-guard.test.js",
+        "image-safety-cleanup.test.js",
         "static-import-check.test.js",
         "v0.2.0-regression.test.js",
         "package-iphone17-review.py",
@@ -186,7 +193,7 @@ def verify_candidate(candidate: Path, expected_source_hashes: dict[str, str]) ->
         if forbidden:
             raise RuntimeError(f"ZIP 含禁止内容：{forbidden}")
 
-    with tempfile.TemporaryDirectory(prefix="review-verify-", dir=ROOT) as verify_name:
+    with tempfile.TemporaryDirectory(prefix="review-verify-") as verify_name:
         verify_dir = Path(verify_name)
         with zipfile.ZipFile(candidate) as archive:
             archive.extractall(verify_dir)
@@ -233,6 +240,9 @@ def main() -> None:
         [str(node), "tests/crop-settings.test.js"],
         [str(node), "tests/editor-footer-actions.test.js"],
         [str(node), "tests/home-safety-status.test.js"],
+        [str(node), "tests/app-startup-guard.test.js"],
+        [str(node), "tests/image-safety-cleanup.test.js"],
+        [str(node), "tests/iphone17-frame-cache.test.js"],
         [str(node), "tests/static-import-check.test.js"],
         [str(node), "--expose-gc", "tests/iphone17-render.test.js"],
         [str(node), "tests/iphone17-flow.test.js"],
@@ -255,7 +265,7 @@ def main() -> None:
     git_status = run(["git", "status", "--short", "--untracked-files=all"])
     now = dt.datetime.now().astimezone()
 
-    with tempfile.TemporaryDirectory(prefix=".review-package-", dir=ROOT) as temp_name:
+    with tempfile.TemporaryDirectory(prefix="review-package-") as temp_name:
         temp = Path(temp_name)
         package_root = temp / PACKAGE_ROOT_NAME
         source_root = package_root / "源码"
@@ -286,6 +296,14 @@ def main() -> None:
             RESULTS / "rendered" / "iphone-17-mist-blue-landscape-cover.png": "实际合成-青雾蓝横版-Cover.png",
             RESULTS / "rendered" / "iphone-17-lavender-portrait-safe.png": "实际合成-薰衣草紫竖版-Safe.png",
             RESULTS / "rendered" / "actual-crop-iphone17-portrait-50pct.png": "实际裁切-iPhone17竖版-50pct.png",
+            CURRENT_EVIDENCE / "simulator-crop-2026-11-21" / "01-横裁转竖-横屏偏侧裁切.png": "模拟器裁切方向切换/01-横裁转竖-横屏偏侧裁切.png",
+            CURRENT_EVIDENCE / "simulator-crop-2026-11-21" / "02-横裁转竖-竖屏编辑预览.png": "模拟器裁切方向切换/02-横裁转竖-竖屏编辑预览.png",
+            CURRENT_EVIDENCE / "simulator-crop-2026-11-21" / "03-横裁转竖-竖屏映射选区.png": "模拟器裁切方向切换/03-横裁转竖-竖屏映射选区.png",
+            CURRENT_EVIDENCE / "simulator-crop-2026-11-21" / "04-竖裁转横-竖屏偏侧裁切.png": "模拟器裁切方向切换/04-竖裁转横-竖屏偏侧裁切.png",
+            CURRENT_EVIDENCE / "simulator-crop-2026-11-21" / "05-竖裁转横-横屏编辑预览.png": "模拟器裁切方向切换/05-竖裁转横-横屏编辑预览.png",
+            CURRENT_EVIDENCE / "simulator-crop-2026-11-21" / "06-竖裁转横-横屏映射选区.png": "模拟器裁切方向切换/06-竖裁转横-横屏映射选区.png",
+            OLD_RESULTS / "验收_iPhone17_横屏裁切方向切换.png": "模拟器裁切方向切换/实际导出-横裁转竖-1779x1350.png",
+            OLD_RESULTS / "验收_iPhone17_竖屏裁切切横屏.png": "模拟器裁切方向切换/实际导出-竖裁转横-2760x867.png",
         }
         for source, name in evidence_files.items():
             if not source.is_file():
@@ -306,7 +324,7 @@ def main() -> None:
             "iphone17_pro_assets_unchanged_from_head": pro_hashes,
             "uploaded": False,
             "last_uploaded_version": "0.2.0",
-            "upload_result": "此前 0.2.0 开发版曾于 2026-11-02 22:36 上传成功；本次安全检测阶段顺序、编辑页追加图片页内进度、横屏方向统一、裁切预览同步与方向切换后的裁切映射仅在本地工作区和审阅包中，未上传、未提交审核或发布。",
+            "upload_result": "此前 0.2.0 开发版曾于 2026-11-02 22:36 上传成功；本次后台检测期间继续添加、保存前按所选范围等待安全检测及既有本地修改仅在本地工作区和审阅包中，未上传、未提交审核或发布。",
             "github_pushed": False,
             "pull_request_created": False,
             "submitted_for_review": False,
@@ -323,20 +341,25 @@ def main() -> None:
             "package_name": FINAL_ZIP.name,
             "generated_at": now.isoformat(),
             "status": {
-                "integrated_in_runtime": "iPhone 17 官方五色横竖 PNG、精确遮罩、统一横屏方向、预览与导出链路；五色素材按颜色分包，保留官方原文件原字节；可选逐图最终成片裁切与主预览同步；裁切在方向切换时按方向无关基准映射并保持有效；图片安全检测严格按上传成功后显示云端检查，首页与编辑页追加图片均提供分片阶段进度反馈",
+                "frame_switch_update_2026_11_30": "用户确认旧路由版标准版切入成功，但切色仍有加载。新增同页异步资源准备/固定12文件缓存/加载节点保留。模拟器新链路 resource-failed，Mac锁屏前尚未取得具体原因；最终双层版待复测。真机流畅度、弱网和PNG对照未验证，不能交付发布。",
+                "frame_switch_update_2026_11_29": "标准版入口移除小游戏手动分包 API 依赖，改由当前包提交或 redirectTo 按需加载；158 项本地页面流转通过。模拟器选图受阻，真实编辑页、同一台 iPhone 与 PNG 对照尚未验收，不可宣称闪白完全修复。",
+                "integrated_in_runtime": "iPhone 17 官方五色横竖 PNG、精确遮罩、统一横屏方向、预览与导出链路；五色素材按颜色分包，保留官方原文件原字节；可选逐图最终成片裁切与主预览同步；裁切在方向切换时按方向无关基准映射并保持有效；图片安全检测严格按上传成功后显示云端检查。编辑页可在检测未结束时继续通过“＋ 添加”选择图片（最多 9 张），新图即时预览后按添加批次进入后台检测队列且不扩大既有并发预算；保存当前或全部仅在所选范围内每张均通过后才开始导出。清理仅处理带所有权标记的检测副本，失败或接口不可用均如实记录且不阻塞编辑/保存",
                 "plan_only": "取得发布授权后的发布合规方案",
-                "not_verified": "多图、长图、拒绝和超时下的真实云端检测页面与稳定阶段耗时；裁切方向切换、重开裁切页与导出 PNG 的真实模拟器/真机操作；裁切真机触控与适配、真机相册、GitHub 远端 README 与 Pull Request",
+                "not_verified": "2026-11-23 同一台 iPhone 的页面证据显示：4 张图片中 3 张已通过时，第 4 张显示后台云端分片检查 2/9 至 5/9，“＋ 添加”仍可用，保存按钮显示安全检测中；另一次 3 图批量保存显示正在保存 3/3。该记录不等同于用户在 3/4 时点击保存后自动续导出的完整真机闭环，也未覆盖拒绝、超时、失败重选或 Android。该机本地检测副本主动清理返回 permission-denied 并重试失败，原图预览、编辑和 PNG 保存正常；具体路径类别和系统清理时机待确认。用户真机导出样本因隐私规则未打入本包。",
             },
             "test_summary": {
                 "official_pngs": 10,
                 "derived_mask_geometries": 2,
                 "runtime_mask_copies": 10,
                 "canvas_compositions": 144,
-                "page_flow_assertions": 111,
-                "crop_assertions": 180,
+                "page_flow_assertions": 172,
+                "frame_cache_assertions": 38,
+                "crop_assertions": 183,
                 "editor_footer_action_assertions": 31,
-                "home_safety_status_assertions": 50,
-                "regression_assertions": 431,
+                "home_safety_status_assertions": 58,
+                "app_startup_guard_assertions": 8,
+                "image_safety_cleanup_assertions": 45,
+                "regression_assertions": 449,
                 "static_import_checks": "pass",
             },
             "payload_files": payload_before_manifest,

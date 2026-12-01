@@ -525,45 +525,160 @@ function getFileSize(wxApi, filePath, diagnostics, partIndex = -1) {
   return getSizeFromStat()
 }
 
-function unlinkLocalFile(wxApi, filePath) {
-  if (!filePath) {
-    return Promise.resolve()
-  }
-  const fileSystemManager = wxApi && typeof wxApi.getFileSystemManager === 'function'
-    ? wxApi.getFileSystemManager()
-    : null
-  if (!fileSystemManager || typeof fileSystemManager.unlink !== 'function') {
-    return Promise.resolve()
-  }
-  return invokeMethod(fileSystemManager, 'unlink', { filePath }).catch(() => undefined)
+// 仅清理由 canvasToTempFilePath 生成并明确标记的检测副本。绝不能接收原图路径。
+function getOwnedDetectionCopies(files) {
+  return (files || []).filter((file) => (
+    file
+    && typeof file === 'object'
+    && file.isDetectionCopy === true
+    && typeof file.tempFilePath === 'string'
+    && file.tempFilePath
+  ))
 }
 
-function cleanupDetectionFiles(wxApi, files, diagnostics) {
-  const paths = (files || [])
-    .map((file) => typeof file === 'string' ? file : file && file.tempFilePath)
-    .filter(Boolean)
-  if (diagnostics) {
-    diagnostics.log('localCleanup:start', { fileCount: paths.length })
-  }
-  const tasks = paths.map((filePath) => {
-    const fileSystemManager = wxApi && typeof wxApi.getFileSystemManager === 'function'
+function getCleanupPathCandidates(filePath) {
+  const candidates = [filePath]
+  const httpTmpMatch = /^https?:\/\/tmp\/(.+)$/i.exec(filePath)
+  const wxfileTmpMatch = /^wxfile:\/\/tmp\/(.+)$/i.exec(filePath)
+  // 部分基础库把同一个临时目录返回为 http://tmp；文件系统则使用 wxfile://tmp。
+  if (httpTmpMatch) candidates.push(`wxfile://tmp/${httpTmpMatch[1]}`)
+  if (wxfileTmpMatch) candidates.push(`http://tmp/${wxfileTmpMatch[1]}`)
+  return [...new Set(candidates)]
+}
+
+function getLocalFileSystemManager(wxApi) {
+  try {
+    const manager = wxApi && typeof wxApi.getFileSystemManager === 'function'
       ? wxApi.getFileSystemManager()
       : null
-    if (!fileSystemManager || typeof fileSystemManager.unlink !== 'function') {
-      return Promise.resolve(true)
+    return manager && typeof manager.unlink === 'function' ? manager : null
+  } catch (error) {
+    return null
+  }
+}
+
+function getSafeCleanupErrorCode(error) {
+  const code = error && (error.errCode || error.code)
+  return typeof code === 'number' || (typeof code === 'string' && /^[A-Z0-9_-]{1,64}$/i.test(code))
+    ? String(code)
+    : 'unknown'
+}
+
+// 只输出固定分类，不输出微信错误消息中可能包含的路径、文件名或其他数据。
+function getCleanupReason(error) {
+  const message = typeof error === 'string' ? error : (error && (error.errMsg || error.message))
+  const text = typeof message === 'string' ? message.toLowerCase() : ''
+  if (/no such file|not exist|enoent/.test(text)) return 'file-not-found'
+  if (/permission denied|access denied|eacces|operation not permitted/.test(text)) return 'permission-denied'
+  if (/not a regular file|is a directory|eisdir/.test(text)) return 'not-a-file'
+  if (/invalid|illegal|parameter|argument/.test(text)) return 'invalid-argument'
+  if (/system error|internal error/.test(text)) return 'system-error'
+  return text ? 'unclassified-error-message' : 'no-error-message'
+}
+
+function getCleanupPathType(filePath, wxApi) {
+  if (/^wxfile:\/\/tmp(?:\/|$)/i.test(filePath)) return 'wxfile-temp'
+  if (/^https?:\/\/tmp(?:\/|$)/i.test(filePath)) return 'http-temp'
+  const scheme = getPathScheme(filePath, wxApi)
+  return scheme === 'user-data' || scheme === 'http-usr' ? 'user-data' : 'unknown'
+}
+
+// 协议仅从固定白名单中选择，不暴露路径的任何片段。
+function getCleanupPathProtocol(filePath) {
+  if (typeof filePath !== 'string') return 'unknown'
+  if (/^wxfile:\/\//i.test(filePath)) return 'wxfile'
+  if (/^https?:\/\//i.test(filePath)) return 'http'
+  if (/^file:\/\//i.test(filePath)) return 'file'
+  if (/^\//.test(filePath)) return 'absolute'
+  return 'unknown'
+}
+
+async function unlinkOwnedDetectionCopy(wxApi, copy, diagnostics) {
+  if (!copy || copy.isDetectionCopy !== true || !copy.tempFilePath) {
+    return { status: 'skipped' }
+  }
+  const fileSystemManager = getLocalFileSystemManager(wxApi)
+  if (!fileSystemManager) {
+    if (diagnostics) diagnostics.log('localCleanup:attempt', { pathType: getCleanupPathType(copy.tempFilePath, wxApi), pathProtocol: getCleanupPathProtocol(copy.tempFilePath), method: 'unlink', result: 'unavailable' })
+    return { status: 'unavailable' }
+  }
+  const candidates = getCleanupPathCandidates(copy.tempFilePath)
+  let lastError = null
+  for (let index = 0; index < candidates.length; index += 1) {
+    try {
+      await invokeMethod(fileSystemManager, 'unlink', { filePath: candidates[index] })
+      if (diagnostics) diagnostics.log('localCleanup:attempt', { pathType: getCleanupPathType(candidates[index], wxApi), pathProtocol: getCleanupPathProtocol(candidates[index]), method: 'unlink', result: 'success' })
+      return { status: 'success', fallbackUsed: index > 0 }
+    } catch (error) {
+      lastError = error
+      if (diagnostics) diagnostics.log('localCleanup:attempt', {
+        pathType: getCleanupPathType(candidates[index], wxApi), pathProtocol: getCleanupPathProtocol(candidates[index]), method: 'unlink', result: 'fail',
+        errorType: error === null ? 'null' : typeof error,
+        errorCode: getSafeCleanupErrorCode(error), reason: getCleanupReason(error)
+      })
     }
-    return invokeMethod(fileSystemManager, 'unlink', { filePath })
-      .then(() => true)
-      .catch(() => false)
+  }
+  return { status: 'failed', errorCode: getSafeCleanupErrorCode(lastError) }
+}
+
+function summarizeCleanupResults(results) {
+  return results.reduce((summary, result) => {
+    summary[`${result.status}Count`] += 1
+    if (result.fallbackUsed) summary.fallbackCount += 1
+    if (result.status === 'failed') summary.errorCodes.push(result.errorCode)
+    return summary
+  }, {
+    successCount: 0,
+    failedCount: 0,
+    unavailableCount: 0,
+    skippedCount: 0,
+    fallbackCount: 0,
+    errorCodes: []
   })
-  return Promise.all(tasks).then((results) => {
-    if (diagnostics) {
-      diagnostics.log(
-        results.every(Boolean) ? 'localCleanup:success' : 'localCleanup:fail',
-        { fileCount: paths.length }
-      )
+}
+
+function cleanupDetectionFiles(wxApi, files, diagnostics, options = {}) {
+  const copies = getOwnedDetectionCopies(files)
+  const skippedCount = Math.max(0, (files || []).length - copies.length)
+  if (diagnostics) {
+    diagnostics.log('localCleanup:start', { fileCount: copies.length, skippedCount })
+  }
+  return Promise.all(copies.map((copy) => unlinkOwnedDetectionCopy(wxApi, copy, diagnostics))).then((results) => {
+    const summary = summarizeCleanupResults(results)
+    summary.skippedCount += skippedCount
+    const payload = {
+      fileCount: copies.length,
+      fallbackCount: summary.fallbackCount,
+      skippedCount: summary.skippedCount
     }
-    return undefined
+    if (summary.failedCount) {
+      payload.failedCount = summary.failedCount
+      payload.errorCodes = [...new Set(summary.errorCodes)]
+      if (diagnostics) diagnostics.log('localCleanup:fail', payload)
+    } else if (summary.unavailableCount) {
+      payload.unavailableCount = summary.unavailableCount
+      if (diagnostics) diagnostics.log('localCleanup:unavailable', payload)
+    } else if (diagnostics) {
+      diagnostics.log('localCleanup:success', payload)
+    }
+
+    // 失败时只重试同一批已标记的检测副本；重试在后台运行，不影响预览、编辑或保存。
+    if (summary.failedCount && options.retry !== false) {
+      const failedCopies = copies.filter((copy, index) => results[index].status === 'failed')
+      const schedule = typeof options.setTimeout === 'function' ? options.setTimeout : setTimeout
+      if (diagnostics) diagnostics.log('localCleanup:retry-scheduled', { fileCount: failedCopies.length })
+      schedule(() => {
+        cleanupDetectionFiles(wxApi, failedCopies, diagnostics, { retry: false }).then((retrySummary) => {
+          if (diagnostics) {
+            diagnostics.log(
+              retrySummary.failedCount || retrySummary.unavailableCount ? 'localCleanup:retry-fail' : 'localCleanup:retry-success',
+              { fileCount: failedCopies.length }
+            )
+          }
+        }).catch(() => undefined)
+      }, 500)
+    }
+    return summary
   })
 }
 
@@ -717,7 +832,10 @@ async function exportDetectionSlice(wxApi, canvas, image, slice, quality, diagno
   try {
     const size = await getFileSize(wxApi, filePath, diagnostics, slice.index)
     if (size > DETECTION_MAX_BYTES) {
-      await unlinkLocalFile(wxApi, filePath)
+      await unlinkOwnedDetectionCopy(wxApi, {
+        tempFilePath: filePath,
+        isDetectionCopy: true
+      })
       throw createSafetyError(
         'image-safety-detection-copy-too-large',
         'detection-copy-too-large',
@@ -727,7 +845,10 @@ async function exportDetectionSlice(wxApi, canvas, image, slice, quality, diagno
 
     const header = await readFileBytes(wxApi, filePath, 8, diagnostics, slice.index)
     if (hasSignature(header, PNG_SIGNATURE) || !hasSignature(header, JPEG_SIGNATURE)) {
-      await unlinkLocalFile(wxApi, filePath)
+      await unlinkOwnedDetectionCopy(wxApi, {
+        tempFilePath: filePath,
+        isDetectionCopy: true
+      })
       throw createSafetyError('image-safety-preprocess', 'detection-copy-format-invalid')
     }
 
@@ -741,6 +862,7 @@ async function exportDetectionSlice(wxApi, canvas, image, slice, quality, diagno
 
     return {
       tempFilePath: filePath,
+      isDetectionCopy: true,
       fileType: 'jpg',
       contentType: 'image/jpeg',
       width: slice.width,
@@ -1092,11 +1214,8 @@ async function checkImageSafety(image, index = 0, options = {}) {
       diagnostics.failPhase('preprocess', error)
     }
   } finally {
-    try {
-      await cleanup(wxApi, detectionCopies, diagnostics)
-    } catch (error) {
-      // Local cleanup is best effort and never changes the safety decision.
-    }
+    // 清理不参与安全结论，也不能让用户等待预览、编辑或保存。
+    Promise.resolve(cleanup(wxApi, detectionCopies, diagnostics)).catch(() => undefined)
   }
   if (failure) {
     diagnostics.failPhase('safety', failure, failure && failure.details, {})
